@@ -1,0 +1,204 @@
+import { useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+
+const phaseLabel = {
+  lobby: 'Лобби', board: 'Игровое поле', preview: 'Вопрос открыт', buzz: 'Можно отвечать',
+  oral: 'Устный ответ', review: 'Ответ засчитан', roundsComplete: 'Раунды завершены', interrupted: 'Партия прервана',
+};
+
+function outcomeText(outcome) {
+  if (!outcome) return '';
+  if (outcome.reason === 'skipped') return 'Ведущий пропустил вопрос.';
+  if (outcome.reason === 'no-attempt') return 'В этом вопросе больше нет попыток.';
+  const score = outcome.delta > 0 ? '+' + outcome.delta : outcome.delta;
+  return outcome.reason === 'timeout' ? `${outcome.text}: время вышло, ${score} баллов` :
+    `${outcome.text}: ${score} баллов`;
+}
+
+function Players({ room, user, command, disabled }) {
+  const canManage = room.phase === 'lobby' && room.ownerId === user.id;
+  const people = [...room.members].sort((a, b) => room.phase === 'lobby' ? 0 :
+    Number(a.id === room.hostId) - Number(b.id === room.hostId) || b.score - a.score);
+  return <aside className="card players">
+    <div className="section-title"><h2>{room.phase === 'lobby' ? 'Участники' : 'Табло'}</h2>
+      {room.phase === 'lobby' && <span className="muted">{people.length} / 10</span>}</div>
+    <ul className="player-list">{people.map(member => <li key={member.id}>
+      <div className="player-main">
+        <div className={member.online ? 'avatar online' : 'avatar'} title={member.online ? 'В сети' : 'Не в сети'}>
+          {member.name.slice(0, 1).toUpperCase()}
+        </div>
+        <div className="player-name"><strong>{member.name}</strong> {member.id === user.id && <span>(вы)</span>}
+          <small>{[member.id === room.hostId ? 'Ведущий' : 'Игрок',
+            member.id === room.ownerId && 'админ лобби', !member.online && 'не в сети'].filter(Boolean).join(' · ')}</small>
+        </div>
+        {room.phase !== 'lobby' && member.id !== room.hostId && <strong className="score">{member.score}</strong>}
+      </div>
+      {canManage && <div className="player-actions">
+        {member.id !== room.hostId && <button className="button ghost" disabled={disabled}
+          onClick={() => command('assignHost', { memberId: member.id })}>Назначить ведущим</button>}
+        {member.id !== room.ownerId && <button className="button ghost" disabled={disabled}
+          onClick={() => command('kick', { memberId: member.id })}>Исключить</button>}
+      </div>}
+    </li>)}</ul>
+  </aside>;
+}
+
+export default function Room({ code, user, leave }) {
+  const socket = useRef(null);
+  const clock = useRef(0);
+  const [room, setRoom] = useState(null);
+  const [online, setOnline] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(Date.now);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const client = io({ auth: { code } });
+    socket.current = client;
+    client.on('connect', () => { setError(''); });
+    client.on('disconnect', () => setOnline(false));
+    client.on('connect_error', problem => { setOnline(false); setError(problem.message); });
+    client.on('room:problem', setError);
+    client.on('room:kicked', () => {
+      setRoom(null);
+      setError('Вы исключены из этой комнаты.');
+    });
+    client.on('room:snapshot', fresh => {
+      clock.current = fresh.serverNow - Date.now();
+      setNow(Date.now() + clock.current);
+      setRoom(previous => !previous || fresh.version >= previous.version ? fresh : previous);
+      setOnline(true);
+    });
+    const tick = setInterval(() => setNow(Date.now() + clock.current), 100);
+    return () => {
+      clearInterval(tick);
+      socket.current = null;
+      client.disconnect();
+    };
+  }, [code]);
+
+  async function command(action, payload = {}) {
+    const client = socket.current;
+    if (!client?.connected || !online || pending) return;
+    setPending(true);
+    setError('');
+    try {
+      const id = globalThis.crypto?.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        value => value.toString(16).padStart(2, '0')).join('').replace(/^(........)(....)(....)(....)/u, '$1-$2-$3-$4-');
+      const result = await client.timeout(5000).emitWithAck('room:command', { id, action, payload });
+      if (!result.ok) setError(result.error);
+    } catch {
+      setError('Сервер не подтвердил действие. Проверьте состояние комнаты.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(location.origin + '/room/' + code);
+      setCopied(true);
+    } catch {
+      const field = document.querySelector('#invite-url');
+      field?.focus();
+      field?.select();
+    }
+  }
+
+  if (!room) return <section className="card room-loading">
+    <h1>Комната {code}</h1>
+    <p role={error ? 'alert' : 'status'}>{error || 'Подключаемся к лобби…'}</p>
+    <button className="button secondary" onClick={leave}>В главное меню</button>
+  </section>;
+
+  const isHost = user.id === room.hostId;
+  const isOwner = user.id === room.ownerId;
+  const disabled = !online || pending || room.paused;
+  const current = room.current;
+  const remaining = room.paused ? room.remainingMs : room.deadlineAt === null ? null : room.deadlineAt - now;
+  const actor = room.members.find(member => member.id === current?.responderId);
+  const noQuestions = room.board.every(topic => topic.questions.every(question => question.used));
+  const playersReady = room.members.length >= 3 && room.members.some(member => member.id === room.hostId && member.online);
+  const canTry = !disabled && !current?.ineligible && (current?.penaltyUntil ?? 0) <= now;
+  const onQuestion = (action, extra) => command(action, { ...extra, questionId: current.id });
+
+  return <section className="room">
+    <div className="room-head">
+      <div><button className="text-button" onClick={leave}>Главное меню</button>
+        <h1>{room.title}</h1><p className="muted">{phaseLabel[room.phase]} · Комната {code}
+          {room.phase !== 'lobby' && ` · Раунд ${room.roundIndex + 1} из ${room.roundCount}`}</p></div>
+      {remaining !== null && <div className="timer" aria-label="Оставшееся время">
+        {Math.ceil(Math.max(0, remaining) / 1000)} <span>с</span></div>}
+    </div>
+    {!online && <p className="notice" role="status">Связь потеряна. Восстанавливаем подключение…</p>}
+    {room.paused && <p className="notice" role="status">Пауза до возвращения ведущего.</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="room-layout">
+      <div className="room-main">
+        {room.lastOutcome && <p className="event" role="status">{outcomeText(room.lastOutcome)}</p>}
+        {room.phase === 'lobby' && <section className="card invite">
+          <h2>Пригласить игроков</h2>
+          <p>Передайте ссылку и пароль участникам. Для старта нужны ведущий и минимум два игрока.</p>
+          <label>Ссылка на комнату<input id="invite-url" readOnly value={location.origin + '/room/' + code}
+            onFocus={event => event.target.select()} /></label>
+          <div className="actions">
+            <button className="button secondary" onClick={copyInvite}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
+            {isOwner && <button className="button primary" disabled={disabled || !playersReady}
+              onClick={() => command('start')}>Начать партию</button>}
+          </div>
+        </section>}
+        {room.phase === 'board' && <section className="card board">
+          <h2>{isHost ? 'Выберите вопрос' : 'Игровое поле'}</h2>
+          {room.board.map((topic, index) => <div className="board-row" key={index}>
+            <h3>{topic.name}</h3>
+            <div className="tiles">{topic.questions.map(question => <button key={question.id} className="tile"
+              aria-label={`${topic.name}, ${question.value} баллов`}
+              disabled={disabled || !isHost || question.used} data-used={question.used}
+              onClick={() => command('open', { questionId: question.id })}>{question.used ? '✓' : question.value}</button>)}</div>
+          </div>)}
+          {isHost && noQuestions && <button className="button primary" disabled={disabled}
+            onClick={() => command('nextRound')}>{room.roundIndex + 1 === room.roundCount ?
+              'Завершить раунды' : 'Следующий раунд'}</button>}
+          {!isHost && <p className="muted">Следующий вопрос выбирает ведущий.</p>}
+        </section>}
+        {current && <section className="question-card">
+          <span className="value-tag">{current.value} баллов</span>
+          <h2>{current.prompt}</h2>
+          {isHost && <div className="host-answer"><span>Правильный ответ</span><strong>{current.answer}</strong></div>}
+          {room.phase === 'oral' && <p className="oral-status">{actor?.id === user.id ?
+            'Ваш ход. Ответьте устно ведущему.' : `Отвечает ${actor?.name ?? 'игрок'}.`}</p>}
+          {!isHost && ['preview', 'buzz'].includes(room.phase) && <>
+            <p className="muted">{current.ineligible ? 'Вы пропустили вопрос или уже отвечали.' :
+              room.phase === 'preview' ? 'Дождитесь сигнала ведущего. За раннее нажатие — пауза 3 секунды.' :
+                'Первый нажавший получает право ответа.'}</p>
+            <div className="actions">
+              <button className="button buzz" disabled={!canTry} onClick={() => onQuestion('buzz')}>
+                {(current.penaltyUntil ?? 0) > now ? 'Фальстарт' : 'Ответить'}</button>
+              <button className="button secondary" disabled={disabled || current.ineligible}
+                onClick={() => onQuestion('pass')}>Пас</button>
+            </div>
+          </>}
+          {isHost && <div className="actions">
+            {room.phase === 'preview' && <button className="button primary" disabled={disabled}
+              onClick={() => onQuestion('enable')}>Разрешить ответы</button>}
+            {room.phase === 'oral' && <>
+              <button className="button primary" disabled={disabled}
+                onClick={() => onQuestion('judge', { correct: true, attemptId: current.attemptId })}>Верно</button>
+              <button className="button secondary" disabled={disabled}
+                onClick={() => onQuestion('judge', { correct: false, attemptId: current.attemptId })}>Неверно</button>
+            </>}
+            {room.phase === 'review' ? <button className="button primary" disabled={disabled}
+              onClick={() => onQuestion('close')}>К игровому полю</button> :
+              <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skip')}>Пропустить вопрос</button>}
+          </div>}
+        </section>}
+        {['roundsComplete', 'interrupted'].includes(room.phase) && <section className="card">
+          <h2>{phaseLabel[room.phase]}</h2>
+          {room.phase === 'interrupted' && <p>Сервер был перезапущен. Для новой партии создайте комнату.</p>}
+          <button className="button primary" onClick={leave}>В главное меню</button>
+        </section>}
+      </div>
+      <Players room={room} user={user} command={command} disabled={disabled} />
+    </div>
+  </section>;
+}

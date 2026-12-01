@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto';
+
+export class GameError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function requireThat(condition, message, status = 400) {
+  if (!condition) throw new GameError(message, status);
+}
+
+const active = ['board', 'preview', 'buzz', 'oral', 'review'];
+const BUZZ_MS = 10_000;
+const ORAL_MS = 15_000;
+
+export function newRoom({ code, owner, quiz, passwordHash }) {
+  return {
+    code, ownerId: owner.id, hostId: owner.id, passwordHash, quiz,
+    members: [newMember(owner)], phase: 'lobby', version: 0,
+    roundIndex: 0, used: [], current: null, deadlineAt: null, paused: null,
+    lastOutcome: null, receipts: [], scoreLog: [],
+  };
+}
+
+export function newMember(user) {
+  return { id: user.id, name: user.name, score: 0, ejected: false };
+}
+
+export function roomMembers(room) {
+  return room.members.filter(member => !member.ejected);
+}
+
+function players(room) {
+  return roomMembers(room).filter(member => member.id !== room.hostId);
+}
+
+function memberFor(room, id) {
+  return roomMembers(room).find(member => member.id === id);
+}
+
+function selectedQuestion(room) {
+  return room.quiz.rounds[room.roundIndex]?.topics.flatMap(topic => topic.questions)
+    .find(question => question.id === room.current?.questionId);
+}
+
+function toBoard(room, outcome) {
+  room.lastOutcome = outcome;
+  room.current = null;
+  room.deadlineAt = null;
+  room.phase = 'board';
+}
+
+function score(room, actorId, delta, reason) {
+  const member = memberFor(room, actorId);
+  member.score += delta;
+  room.scoreLog.push({ questionId: room.current.questionId, actorId, delta, reason });
+  return { text: member.name, delta, reason };
+}
+
+function available(room) {
+  return players(room).some(member => !room.current.ineligible.includes(member.id));
+}
+
+function judge(room, correct, now, timedOut = false) {
+  const current = room.current;
+  const outcome = score(room, current.responderId, correct ? current.value : -current.value,
+    correct ? 'correct' : timedOut ? 'timeout' : 'incorrect');
+  room.lastOutcome = outcome;
+  if (correct) {
+    room.phase = 'review';
+    room.deadlineAt = null;
+    return;
+  }
+  current.ineligible.push(current.responderId);
+  current.responderId = null;
+  current.attemptId = null;
+  if (current.remainingMs > 0 && available(room)) {
+    room.phase = 'buzz';
+    room.deadlineAt = now + current.remainingMs;
+    return;
+  }
+  toBoard(room, outcome);
+}
+
+export function expire(room, now) {
+  if (room.paused || room.deadlineAt === null || room.deadlineAt > now) return false;
+  if (room.phase === 'buzz') {
+    toBoard(room, { reason: 'no-attempt' });
+  } else if (room.phase === 'oral') {
+    judge(room, false, now, true);
+  } else {
+    return false;
+  }
+  return true;
+}
+
+export function setHostOnline(room, online, now) {
+  if (!active.includes(room.phase)) return false;
+  if (!online && !room.paused) {
+    expire(room, now);
+    room.paused = {
+      at: now,
+      remainingMs: room.deadlineAt === null ? null : Math.max(0, room.deadlineAt - now),
+    };
+    room.deadlineAt = null;
+    return true;
+  }
+  if (online && room.paused) {
+    const pausedFor = Math.max(0, now - room.paused.at);
+    for (const penalty of room.current?.penalties ?? []) penalty.until += pausedFor;
+    room.deadlineAt = room.paused.remainingMs === null ? null : now + room.paused.remainingMs;
+    room.paused = null;
+    return true;
+  }
+  return false;
+}
+
+export function applyCommand(room, actorId, action, payload, now, onlineIds) {
+  requireThat(memberFor(room, actorId), 'Доступ к комнате закрыт.', 403);
+  const owner = actorId === room.ownerId;
+  const host = actorId === room.hostId;
+  const requireOwner = () => requireThat(owner, 'Команду выполняет админ лобби.', 403);
+  const requireHost = () => requireThat(host, 'Команду выполняет ведущий.', 403);
+
+  if (['assignHost', 'kick', 'start'].includes(action)) {
+    requireOwner();
+    requireThat(room.phase === 'lobby', 'Партия уже началась.', 409);
+    if (action === 'assignHost') {
+      requireThat(memberFor(room, payload.memberId), 'Участник не найден.', 404);
+      room.hostId = payload.memberId;
+    } else if (action === 'kick') {
+      const target = memberFor(room, payload.memberId);
+      requireThat(target && target.id !== room.ownerId, 'Нельзя исключить этого участника.');
+      target.ejected = true;
+      if (target.id === room.hostId) room.hostId = room.ownerId;
+    } else {
+      requireThat(players(room).length >= 2, 'Для старта нужны ведущий и минимум два игрока.');
+      requireThat(onlineIds.has(room.hostId), 'Ведущий должен быть в комнате.');
+      room.phase = 'board';
+    }
+    return;
+  }
+
+  requireThat(!room.paused, 'Партия на паузе до возвращения ведущего.', 409);
+  requireThat(active.includes(room.phase), 'Команда недоступна на этом этапе.', 409);
+  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close'].includes(action)) {
+    requireThat(room.current?.id === payload.questionId, 'Этот вопрос уже закрыт или изменился.', 409);
+  }
+  const current = room.current;
+  switch (action) {
+    case 'open': {
+      requireHost();
+      requireThat(room.phase === 'board', 'Сначала закройте текущий вопрос.', 409);
+      const round = room.quiz.rounds[room.roundIndex];
+      const question = round.topics.flatMap(topic => topic.questions)
+        .find(item => item.id === payload.questionId);
+      requireThat(question && !room.used.includes(question.id), 'Этот вопрос недоступен.', 409);
+      room.used.push(question.id);
+      room.lastOutcome = null;
+      room.current = {
+        id: randomUUID(), questionId: question.id, value: question.value * round.multiplier,
+        remainingMs: BUZZ_MS, responderId: null, attemptId: null, ineligible: [], penalties: [],
+      };
+      room.phase = 'preview';
+      break;
+    }
+    case 'enable':
+      requireHost();
+      requireThat(room.phase === 'preview', 'Приём попыток уже открыт.', 409);
+      room.phase = 'buzz';
+      room.deadlineAt = now + BUZZ_MS;
+      break;
+    case 'buzz': {
+      requireThat(!host, 'Ведущий не отвечает на вопросы.', 403);
+      requireThat(['preview', 'buzz'].includes(room.phase), 'Сейчас нельзя нажать кнопку ответа.', 409);
+      requireThat(!current.ineligible.includes(actorId), 'Вы уже пропустили вопрос или отвечали.', 409);
+      const previous = current.penalties.find(penalty => penalty.id === actorId);
+      requireThat(!previous || previous.until <= now, 'Подождите окончания блокировки.', 409);
+      if (room.phase === 'preview') {
+        current.penalties = current.penalties.filter(penalty => penalty.id !== actorId);
+        current.penalties.push({ id: actorId, until: now + 3_000 });
+      } else {
+        current.remainingMs = room.deadlineAt - now;
+        current.responderId = actorId;
+        current.attemptId = randomUUID();
+        room.phase = 'oral';
+        room.deadlineAt = now + ORAL_MS;
+      }
+      break;
+    }
+    case 'pass':
+      requireThat(!host && ['preview', 'buzz'].includes(room.phase), 'Сейчас нельзя пропустить ответ.', 409);
+      requireThat(!current.ineligible.includes(actorId), 'Вы уже пропустили вопрос или отвечали.', 409);
+      current.ineligible.push(actorId);
+      if (!available(room)) toBoard(room, { reason: 'no-attempt' });
+      break;
+    case 'judge':
+      requireHost();
+      requireThat(room.phase === 'oral' && current.attemptId === payload.attemptId,
+        'Эта попытка уже закрыта.', 409);
+      requireThat(typeof payload.correct === 'boolean', 'Укажите решение ведущего.');
+      judge(room, payload.correct, now);
+      break;
+    case 'skip':
+      requireHost();
+      requireThat(['preview', 'buzz', 'oral'].includes(room.phase), 'Вопрос уже оценён.', 409);
+      toBoard(room, { reason: 'skipped' });
+      break;
+    case 'close':
+      requireHost();
+      requireThat(room.phase === 'review', 'Вопрос ещё не оценён.', 409);
+      toBoard(room, room.lastOutcome);
+      break;
+    case 'nextRound': {
+      requireHost();
+      requireThat(room.phase === 'board', 'Сначала закройте вопрос.', 409);
+      const allUsed = room.quiz.rounds[room.roundIndex].topics.every(topic =>
+        topic.questions.every(question => room.used.includes(question.id)));
+      requireThat(allUsed, 'В раунде остались доступные вопросы.', 409);
+      if (room.roundIndex + 1 < room.quiz.rounds.length) {
+        room.roundIndex += 1;
+        room.lastOutcome = null;
+      } else {
+        room.phase = 'roundsComplete';
+      }
+      break;
+    }
+    default:
+      throw new GameError('Неизвестная команда.');
+  }
+}
+
+export function projectRoom(room, actorId, onlineIds, now) {
+  const isHost = actorId === room.hostId;
+  const current = room.current;
+  const question = selectedQuestion(room);
+  const round = room.quiz.rounds[room.roundIndex];
+  return {
+    code: room.code, title: room.quiz.title, ownerId: room.ownerId, hostId: room.hostId,
+    phase: room.phase, version: room.version, roundIndex: room.roundIndex,
+    roundCount: room.quiz.rounds.length, serverNow: now, deadlineAt: room.deadlineAt,
+    paused: Boolean(room.paused), remainingMs: room.paused?.remainingMs ?? null,
+    members: roomMembers(room).map(member => ({ ...member, online: onlineIds.has(member.id) })),
+    board: round.topics.map(topic => ({
+      name: topic.name,
+      questions: topic.questions.map(item => ({
+        id: item.id, value: item.value * round.multiplier, used: room.used.includes(item.id),
+      })),
+    })),
+    current: current && {
+      id: current.id, value: current.value, prompt: question.prompt,
+      ...(isHost && { answer: question.answer, attemptId: current.attemptId }),
+      responderId: current.responderId,
+      ineligible: current.ineligible.includes(actorId),
+      penaltyUntil: current.penalties.find(penalty => penalty.id === actorId)?.until ?? null,
+    },
+    lastOutcome: room.lastOutcome,
+  };
+}
