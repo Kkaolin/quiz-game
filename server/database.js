@@ -27,6 +27,11 @@ CREATE TABLE IF NOT EXISTS rooms (
   version integer NOT NULL,
   content jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS media (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users(id),
+  type text NOT NULL
+);
 `;
 
 export async function connectDatabase(options) {

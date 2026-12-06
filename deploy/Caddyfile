@@ -1,0 +1,5 @@
+{$QUIZ_SITE_ADDRESS} {
+  encode zstd gzip
+  reverse_proxy app:5173
+  log
+}

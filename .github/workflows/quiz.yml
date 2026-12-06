@@ -1,0 +1,70 @@
+name: Quiz CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client
+          path: dist/
+
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: client
+          path: dist/
+      - run: pnpm test
+      - run: pnpm test:load
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:browser
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --tag quiz-game:${{ github.sha }} .
+      - run: docker save --output quiz-image.tar quiz-game:${{ github.sha }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quiz-image
+          path: quiz-image.tar
+
+  smoke:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: quiz-image
+      - run: docker load --input quiz-image.tar
+      - run: docker run --detach --name quiz --publish 127.0.0.1:5173:5173 quiz-game:${{ github.sha }}
+      - run: curl --fail --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:5173/api/health
+      - run: curl --fail http://127.0.0.1:5173/manifest.webmanifest
+      - if: always()
+        run: docker logs quiz

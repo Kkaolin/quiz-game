@@ -28,6 +28,10 @@ export function newRound() {
 
 export const demoQuiz = {
   title: 'Вечер вопросов',
+  finalTopics: [
+    { name: 'География', prompt: 'Как называется столица Исландии?', answer: 'Рейкьявик' },
+    { name: 'Литература', prompt: 'Кто написал повесть «Маленький принц»?', answer: 'Антуан де Сент-Экзюпери' },
+  ],
   rounds: [{
     multiplier: 1,
     topics: [

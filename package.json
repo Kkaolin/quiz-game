@@ -6,10 +6,15 @@
   "scripts": {
     "dev": "vite build && node --env-file-if-exists=.env server/index.js",
     "build": "vite build",
+    "build:preview": "vite build && node scripts/prepare-preview.mjs",
     "start": "node --env-file-if-exists=.env server/index.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:browser": "node scripts/check-browser.mjs",
+    "test:load": "node scripts/check-room-load.mjs"
   },
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
     "@electric-sql/pglite": "^0.3.15",
     "bcryptjs": "^3.0.2",
@@ -22,6 +27,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.0.0",
+    "playwright": "^1.65.2",
     "vite": "^7.0.0"
   }
 }

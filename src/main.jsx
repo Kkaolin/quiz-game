@@ -216,3 +216,9 @@ function App() {
 }
 
 createRoot(document.getElementById('root')).render(<App />);
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/quiz-worker.js').catch(error => {
+    console.warn('Не удалось подключить службу установки квиза.', error);
+  });
+}

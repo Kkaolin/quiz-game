@@ -19,9 +19,24 @@ function integer(value, min, max, label) {
   return value;
 }
 
+function mediaFields(question) {
+  if (!question?.media) return {};
+  const id = question.media.id;
+  requireThat(typeof id === 'string' && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(id), 'Некорректный файл.');
+  return { media: { id } };
+}
+
 export function validateQuiz(input) {
   return {
     title: boundedText(input?.title, 3, 50, 'Название квиза'),
+    ...(input?.finalTopics !== undefined && {
+      finalTopics: list(input.finalTopics, 'Темы финала').map(topic => ({
+        name: boundedText(topic?.name, 3, 50, 'Название финальной темы'),
+        prompt: boundedText(topic?.prompt, 5, 500, 'Финальный вопрос'),
+        answer: boundedText(topic?.answer, 1, 500, 'Правильный ответ в финале'),
+        ...mediaFields(topic),
+      })),
+    }),
     rounds: list(input?.rounds, 'Раунды').map(round => ({
       multiplier: integer(round?.multiplier, 1, 5, 'Коэффициент раунда'),
       topics: list(round?.topics, 'Темы').map(topic => ({
@@ -31,6 +46,7 @@ export function validateQuiz(input) {
           value: integer(question?.value, 100, 1000, 'Цена вопроса'),
           prompt: boundedText(question?.prompt, 5, 500, 'Текст вопроса'),
           answer: boundedText(question?.answer, 1, 500, 'Правильный ответ'),
+          ...mediaFields(question),
         })),
       })),
     })),

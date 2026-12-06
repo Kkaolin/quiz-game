@@ -116,6 +116,17 @@ export function createRooms(db) {
       });
     },
 
+    changePassword(code, userId, password) {
+      return queue(code, async () => {
+        const room = await load(code);
+        requireThat(userId === room.ownerId, 'Пароль меняет админ лобби.', 403);
+        requireThat(room.phase === 'lobby', 'Пароль можно изменить только до начала партии.', 409);
+        room.passwordHash = await hash(password, 10);
+        await save(room);
+        publish(room);
+      });
+    },
+
     async snapshot(code, userId) {
       const room = await load(code);
       restrictedMember(room, userId);
@@ -172,7 +183,7 @@ export function createRooms(db) {
 
     async interruptActiveGames() {
       const result = await db.query(
-        "SELECT content FROM rooms WHERE content->>'phase' NOT IN ('lobby', 'roundsComplete', 'interrupted')",
+        "SELECT content FROM rooms WHERE content->>'phase' NOT IN ('lobby', 'roundsComplete', 'finished', 'interrupted')",
       );
       for (const { content: room } of result.rows) {
         room.phase = 'interrupted';

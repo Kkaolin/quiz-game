@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join as joinPath } from 'node:path';
 import test from 'node:test';
 import { io } from 'socket.io-client';
 import { applyCommand, expire, newMember, newRoom, projectRoom, setHostOnline } from '../server/game.js';
@@ -95,7 +98,9 @@ test('Споры рассматриваются по очереди, а отме
 });
 
 test('HTTP и Socket.IO проводят вопрос с тремя аккаунтами и реконнектом', { timeout: 25_000 }, async t => {
-  const app = await makeApp({ dataDir: 'memory://' });
+  const mediaDirectory = await mkdtemp(joinPath(tmpdir(), 'quiz-media-'));
+  let uploadedId;
+  const app = await makeApp({ dataDir: 'memory://', mediaDirectory });
   app.http.listen(0, '127.0.0.1');
   await once(app.http, 'listening');
   const base = 'http://127.0.0.1:' + app.http.address().port;
@@ -103,6 +108,8 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   t.after(async () => {
     for (const peer of clients) peer.client.disconnect();
     await app.close();
+    if (uploadedId) await unlink(joinPath(mediaDirectory, uploadedId));
+    await rmdir(mediaDirectory);
   });
 
   async function request(path, { method = 'GET', body, cookie } = {}) {
@@ -113,7 +120,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
     });
     return {
       status: response.status, cookie: response.headers.get('set-cookie')?.split(';')[0],
-      data: await response.json(),
+      data: response.status === 204 ? null : await response.json(),
     };
   }
   const users = [];
@@ -125,7 +132,19 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
     users.push({ ...result.data, cookie: result.cookie });
   }
   const [host, first, second] = users;
-  const authored = await request('/quizzes', { method: 'POST', body: quiz, cookie: host.cookie });
+  const upload = (bytes, type) => fetch(base + '/api/media', {
+    method: 'POST', headers: { cookie: host.cookie, 'content-type': type }, body: bytes,
+  });
+  assert.equal((await upload('Not a PNG file', 'image/png')).status, 400);
+  const image = await readFile(new URL('../public/icons/quiz-192.png', import.meta.url));
+  const file = await upload(image, 'image/png');
+  assert.equal(file.status, 201);
+  const media = await file.json();
+  uploadedId = media.id;
+  const playable = structuredClone(quiz);
+  playable.rounds[0].topics[0].questions[0].media = media;
+  assert.equal((await request('/quizzes', { method: 'POST', body: playable, cookie: first.cookie })).status, 403);
+  const authored = await request('/quizzes', { method: 'POST', body: playable, cookie: host.cookie });
   assert.equal(authored.status, 201);
   assert.equal((await request('/quizzes/' + authored.data.id, { cookie: first.cookie })).status, 404);
   const created = await request('/rooms', {
@@ -133,12 +152,20 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   });
   assert.equal(created.status, 201);
   const code = created.data.code;
+  const changePassword = (user, password) => request('/rooms/' + code + '/password', {
+    method: 'PATCH', body: { password }, cookie: user.cookie,
+  });
+  assert.equal((await changePassword(first, '9876')).status, 403);
+  assert.equal((await changePassword(host, '9876')).status, 204);
   const join = (user, password) => request('/rooms/' + code + '/join', {
     method: 'POST', body: { password }, cookie: user.cookie,
   });
-  assert.equal((await join(first, '5678')).status, 403);
-  assert.equal((await join(first, '1234')).status, 200);
-  assert.equal((await join(second, '1234')).status, 200);
+  assert.equal((await join(first, '1234')).status, 403);
+  assert.equal((await join(first, '9876')).status, 200);
+  assert.equal((await join(second, '9876')).status, 200);
+  const getMedia = (user, headers = {}) => fetch(base + '/api/media/' + media.id + '?room=' + code,
+    { headers: { cookie: user.cookie, ...headers } });
+  assert.equal((await getMedia(first)).status, 403);
 
   function connect(user) {
     const client = io(base, { auth: { code }, extraHeaders: { Cookie: user.cookie } });
@@ -171,13 +198,24 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   await waitFor(owner, room => room.members.every(member => member.online));
   assert.equal((await command(one, 'start')).ok, false);
   assert.equal((await command(owner, 'start')).ok, true);
+  assert.equal((await changePassword(host, '1234')).status, 409);
+  assert.equal((await command(one, 'renamePlayer', { memberId: second.id, name: 'Проба' })).ok, false);
+  assert.equal((await command(owner, 'renamePlayer', { memberId: second.id, name: 'Проба' })).ok, true);
+  await waitFor(two, room => room.members.some(member => member.id === second.id && member.name === 'Проба'));
   const board = await waitFor(owner, room => room.phase === 'board');
   assert.equal((await command(owner, 'open', { questionId: board.board[0].questions[0].id })).ok, true);
   const opened = await waitFor(owner, room => room.phase === 'preview');
   const playerView = await waitFor(one, room => room.phase === 'preview');
   assert.equal(opened.current.answer, 'Луна');
   assert.equal(playerView.current.answer, undefined);
+  assert.equal(playerView.current.media.id, media.id);
+  const range = await getMedia(first, { range: 'bytes=0-7' });
+  assert.equal(range.status, 206);
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), image.subarray(0, 8));
   const questionId = opened.current.id;
+  assert.equal((await command(owner, 'skipMedia', { questionId })).ok, true);
+  await waitFor(one, room => room.current?.media === null);
+  assert.equal((await getMedia(first)).status, 403);
   assert.equal((await command(owner, 'enable', { questionId })).ok, true);
   await waitFor(two, room => room.phase === 'buzz');
   const attempts = await Promise.all([command(one, 'buzz', { questionId }), command(two, 'buzz', { questionId })]);
@@ -216,4 +254,56 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   await waitFor(two, room => room.phase === 'board' && room.board[0].questions[0].used);
   assert.equal((await command(hostAfterChallenge, 'nextRound')).ok, true);
   await waitFor(two, room => room.phase === 'roundsComplete');
+  assert.equal((await command(hostAfterChallenge, 'startFinal')).ok, true);
+  const special = await waitFor(hostAfterChallenge, room => room.phase === 'finalSpecialSetup');
+  assert.ok(special.members.every(member => member.score === 0));
+  assert.equal((await command(hostAfterChallenge, 'finalOpen', {
+    stageId: special.final.stageId, prompt: 'Сколько дней в неделе?',
+  })).ok, true);
+  const written = await waitFor(one, room => room.phase === 'finalSpecialAnswer');
+  assert.equal(written.final.question.prompt, 'Сколько дней в неделе?');
+  for (const [peer, text] of [[one, 'Семь'], [two, 'Восемь']]) {
+    assert.equal((await command(peer, 'finalAnswer', { stageId: written.final.stageId, text })).ok, true);
+  }
+  const judging = await waitFor(hostAfterChallenge, room => room.phase === 'finalSpecialJudge');
+  assert.equal(judging.final.answers.length, 2);
+  assert.equal((await command(hostAfterChallenge, 'finalJudge', {
+    stageId: judging.final.stageId, correctIds: [first.id],
+  })).ok, true);
+  const result = await waitFor(two, room => room.phase === 'finished');
+  assert.deepEqual(result.final.winners, [first.id]);
+  assert.equal(result.members.find(member => member.id === first.id).score, 400);
+});
+
+test('Обычный финал разрешает ничью в голосовании и считает ставку по умолчанию', () => {
+  const host = { id: 'host', name: 'Ведущий' };
+  const first = { id: 'one', name: 'Первый' };
+  const second = { id: 'two', name: 'Второй' };
+  const online = new Set([host.id, first.id, second.id]);
+  const finalTopics = [{ name: 'Первая', prompt: 'Вопрос один', answer: 'Один' },
+    { name: 'Вторая', prompt: 'Вопрос два', answer: 'Два' }];
+  const room = newRoom({ code: 'ABC234', owner: host, passwordHash: 'unused', quiz: { ...quiz, finalTopics } });
+  room.members.push({ ...newMember(first), score: 100 }, { ...newMember(second), score: 102 });
+  room.phase = 'roundsComplete';
+  const run = (actor, action, payload = {}, now = 100) => applyCommand(room, actor.id, action, {
+    stageId: room.final?.stageId, ...payload,
+  }, now, online);
+  run(host, 'startFinal');
+  run(first, 'finalVote', { index: 0 });
+  run(second, 'finalVote', { index: 1 });
+  assert.deepEqual(room.final.choices, [0, 1]);
+  run(host, 'finalSelect', { index: 0 });
+  assert.throws(() => run(first, 'finalBet', { value: 101 }), /баланса/u);
+  run(first, 'finalBet', { value: 1 });
+  assert.equal(projectRoom(room, second.id, online, 100).final.bet, null);
+  assert.equal(expire(room, 30_100), true);
+  run(host, 'finalOpen', {}, 30_100);
+  assert.equal(projectRoom(room, first.id, online, 30_100).final.question.answer, undefined);
+  run(first, 'finalAnswer', { text: 'Один' }, 30_200);
+  assert.equal(expire(room, 40_100), true);
+  assert.equal(projectRoom(room, second.id, online, 40_100).final.answers, undefined);
+  run(host, 'finalJudge', { correctIds: [first.id] }, 40_100);
+  assert.deepEqual(room.final.winners, [first.id, second.id]);
+  assert.equal(room.members[1].score, 101);
+  assert.equal(room.members[2].score, 101);
 });

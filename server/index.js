@@ -9,6 +9,7 @@ import { connectDatabase } from './database.js';
 import { GameError, requireThat } from './game.js';
 import { boundedText, validateQuiz } from './quizzes.js';
 import { createRooms, validateCode } from './rooms.js';
+import { attachMedia, authorizeQuizMedia } from './media.js';
 
 const SESSION_AGE = 7 * 24 * 60 * 60 * 1000;
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -104,7 +105,15 @@ export async function makeApp(options = {}) {
     }
     next();
   });
-  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.query('SELECT 1');
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Database health check failed:', error.message);
+      res.status(503).json({ ok: false });
+    }
+  });
   app.post('/api/auth/register', async (req, res) => {
     admit(`auth:${req.ip}`, 15, 60_000);
     const name = boundedText(req.body?.name, 2, 20, 'Имя');
@@ -158,6 +167,7 @@ export async function makeApp(options = {}) {
   });
   app.post('/api/quizzes', authorize, async (req, res) => {
     const content = validateQuiz(req.body);
+    await authorizeQuizMedia(db, content, req.user.id);
     const id = randomUUID();
     await db.query('INSERT INTO quizzes (id, user_id, revision, content) VALUES ($1, $2, 1, $3)',
       [id, req.user.id, JSON.stringify(content)]);
@@ -167,6 +177,7 @@ export async function makeApp(options = {}) {
     requireThat(uuid.test(req.params.id), 'Квиз не найден.', 404);
     requireThat(Number.isSafeInteger(req.body?.revision), 'Обновите редактор перед сохранением.');
     const content = validateQuiz(req.body);
+    await authorizeQuizMedia(db, content, req.user.id);
     const result = await db.query(
       'UPDATE quizzes SET content = $1, revision = revision + 1, updated_at = now() ' +
       'WHERE id = $2 AND user_id = $3 AND revision = $4 RETURNING id, revision',
@@ -194,6 +205,11 @@ export async function makeApp(options = {}) {
   app.get('/api/rooms/:code', authorize, async (req, res) => {
     res.json(await rooms.snapshot(validateCode(req.params.code), req.user.id));
   });
+  app.patch('/api/rooms/:code/password', authorize, async (req, res) => {
+    await rooms.changePassword(validateCode(req.params.code), req.user.id, password(req.body?.password, 4));
+    res.status(204).end();
+  });
+  attachMedia(app, { db, rooms, authorize, admit, mediaDirectory: options.mediaDirectory });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Такого запроса нет.' }));
 
   const dist = resolve(options.dist ?? 'dist');
@@ -272,6 +288,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { http, close } = await makeApp({
     databaseUrl: process.env.DATABASE_URL,
     dataDir: process.env.QUIZ_DATA_DIR,
+    mediaDirectory: process.env.QUIZ_MEDIA_DIR,
     secureCookies: process.env.SECURE_COOKIES === '1',
   });
   const port = Number(process.env.PORT ?? 5173);

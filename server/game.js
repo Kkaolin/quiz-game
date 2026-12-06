@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { commandFinal, expireFinal, projectFinal, startFinal } from './final.js';
 
 export class GameError extends Error {
   constructor(message, status = 400) {
@@ -12,6 +13,7 @@ export function requireThat(condition, message, status = 400) {
 }
 
 const active = ['board', 'preview', 'buzz', 'oral', 'review'];
+const inPlay = phase => active.includes(phase) || phase === 'roundsComplete' || phase.startsWith('final');
 const BUZZ_MS = 10_000;
 const ORAL_MS = 15_000;
 
@@ -91,13 +93,13 @@ export function expire(room, now) {
   } else if (room.phase === 'oral') {
     judge(room, false, now, true);
   } else {
-    return false;
+    return expireFinal(room, now);
   }
   return true;
 }
 
 export function setHostOnline(room, online, now) {
-  if (!active.includes(room.phase)) return false;
+  if (!inPlay(room.phase)) return false;
   if (!online && !room.paused) {
     expire(room, now);
     room.paused = {
@@ -144,8 +146,18 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
   }
 
   requireThat(!room.paused, 'Партия на паузе до возвращения ведущего.', 409);
+  if (action === 'startFinal') {
+    requireHost();
+    requireThat(room.phase === 'roundsComplete', 'Сначала завершите раунды.', 409);
+    startFinal(room, now);
+    return;
+  }
+  if (action.startsWith('final')) {
+    commandFinal(room, actorId, action, payload, now);
+    return;
+  }
   requireThat(active.includes(room.phase), 'Команда недоступна на этом этапе.', 409);
-  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close', 'challenge', 'resolveChallenge'].includes(action)) {
+  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close', 'challenge', 'resolveChallenge', 'playMedia', 'skipMedia'].includes(action)) {
     requireThat(room.current && room.current.id === payload.questionId, 'Этот вопрос уже закрыт или изменился.', 409);
   }
   const current = room.current;
@@ -172,6 +184,14 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       requireThat(room.phase === 'preview', 'Приём попыток уже открыт.', 409);
       room.phase = 'buzz';
       room.deadlineAt = now + BUZZ_MS;
+      break;
+    case 'playMedia':
+    case 'skipMedia':
+      requireHost();
+      requireThat(['preview', 'buzz'].includes(room.phase) && selectedQuestion(room)?.media && !current.mediaSkipped,
+        'Медиа сейчас недоступно.', 409);
+      if (action === 'skipMedia') current.mediaSkipped = true;
+      else current.mediaStartedAt = now;
       break;
     case 'buzz': {
       requireThat(!host, 'Ведущий не отвечает на вопросы.', 403);
@@ -240,6 +260,17 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       target.challengeMuted = payload.muted;
       break;
     }
+    case 'renamePlayer': {
+      requireHost();
+      const target = memberFor(room, payload.memberId);
+      const name = typeof payload.name === 'string' ? payload.name.trim() : '';
+      requireThat(target && target.id !== room.hostId, 'Выберите игрока.', 404);
+      requireThat(name.length >= 2 && name.length <= 20, 'Ник должен содержать от 2 до 20 символов.');
+      requireThat(!roomMembers(room).some(member => member.id !== target.id &&
+        member.name.toLocaleLowerCase('ru') === name.toLocaleLowerCase('ru')), 'Этот ник уже есть в лобби.', 409);
+      target.name = name;
+      break;
+    }
     case 'skip':
       requireHost();
       requireThat(['preview', 'buzz', 'oral'].includes(room.phase), 'Вопрос уже оценён.', 409);
@@ -293,6 +324,8 @@ export function projectRoom(room, actorId, onlineIds, now) {
     })),
     current: current && {
       id: current.id, value: current.value, prompt: question.prompt,
+      media: current.mediaSkipped ? null : question.media ?? null,
+      mediaStartedAt: current.mediaStartedAt ?? null,
       ...(isHost && { answer: question.answer, attemptId: current.attemptId }),
       responderId: current.responderId,
       ineligible: current.ineligible.includes(actorId),
@@ -307,5 +340,6 @@ export function projectRoom(room, actorId, onlineIds, now) {
       }),
     },
     lastOutcome: room.lastOutcome,
+    final: projectFinal(room, actorId),
   };
 }

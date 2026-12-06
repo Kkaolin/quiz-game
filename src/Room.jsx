@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import Final from './Final.jsx';
+import { QuestionMedia } from './Media.jsx';
+import { api } from './api.js';
 
 const phaseLabel = {
   lobby: 'Лобби', board: 'Игровое поле', preview: 'Вопрос открыт', buzz: 'Можно отвечать',
@@ -18,9 +21,10 @@ function outcomeText(outcome) {
 }
 
 function Players({ room, user, command, disabled }) {
+  const [renaming, setRenaming] = useState(null);
   const canManage = room.phase === 'lobby' && room.ownerId === user.id;
   const canModerate = room.hostId === user.id &&
-    !['lobby', 'roundsComplete', 'interrupted'].includes(room.phase);
+    ['board', 'preview', 'buzz', 'oral', 'review'].includes(room.phase);
   const people = [...room.members].sort((a, b) => room.phase === 'lobby' ? 0 :
     Number(a.id === room.hostId) - Number(b.id === room.hostId) || b.score - a.score);
   return <aside className="card players">
@@ -45,6 +49,18 @@ function Players({ room, user, command, disabled }) {
           onClick={() => command('kick', { memberId: member.id })}>Исключить</button>}
       </div>}
       {canModerate && member.id !== room.hostId && <div className="player-actions">
+        {renaming === member.id ? <form onSubmit={event => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          void command('renamePlayer', { memberId: member.id, name: form.get('name') });
+          setRenaming(null);
+        }}>
+          <label>Ник игрока<input name="name" defaultValue={member.name} minLength={2} maxLength={20} required /></label>
+          <button className="button secondary" disabled={disabled}>Сохранить</button>
+          <button type="button" className="button ghost" onClick={() => setRenaming(null)}>Отмена</button>
+        </form> : <button className="button ghost" disabled={disabled}
+          aria-label={`Изменить ник игрока ${member.name}`}
+          onClick={() => setRenaming(member.id)}>Изменить ник</button>}
         <button className="button ghost" disabled={disabled}
           aria-label={`${member.challengeMuted ? 'Разрешить' : 'Запретить'} споры для ${member.name}`}
           onClick={() => command('setChallengeMute', { memberId: member.id, muted: !member.challengeMuted })}>
@@ -101,6 +117,7 @@ export default function Room({ code, user, leave }) {
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now);
   const [copied, setCopied] = useState(false);
+  const [passwordChanged, setPasswordChanged] = useState(false);
   useEffect(() => {
     const client = io({ auth: { code } });
     socket.current = client;
@@ -154,6 +171,24 @@ export default function Room({ code, user, leave }) {
     }
   }
 
+  async function changePassword(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const password = new FormData(form).get('roomPassword');
+    setPending(true);
+    setPasswordChanged(false);
+    setError('');
+    try {
+      await api('/rooms/' + code + '/password', { method: 'PATCH', body: { password } });
+      form.reset();
+      setPasswordChanged(true);
+    } catch (problem) {
+      setError(problem.message);
+    } finally {
+      setPending(false);
+    }
+  }
+
   if (!room) return <section className="card room-loading">
     <h1>Комната {code}</h1>
     <p role={error ? 'alert' : 'status'}>{error || 'Подключаемся к лобби…'}</p>
@@ -175,7 +210,8 @@ export default function Room({ code, user, leave }) {
     <div className="room-head">
       <div><button className="text-button" onClick={leave}>Главное меню</button>
         <h1>{room.title}</h1><p className="muted">{current?.review?.overturned ? 'Ответ отменён' :
-          current?.review?.pendingCount ? 'Оспаривание' : phaseLabel[room.phase]} · Комната {code}
+          current?.review?.pendingCount ? 'Оспаривание' : (phaseLabel[room.phase] ??
+            (room.phase === 'finished' ? 'Партия завершена' : 'Финал'))} · Комната {code}
           {room.phase !== 'lobby' && ` · Раунд ${room.roundIndex + 1} из ${room.roundCount}`}</p></div>
       {remaining !== null && <div className="timer" aria-label="Оставшееся время">
         {Math.ceil(Math.max(0, remaining) / 1000)} <span>с</span></div>}
@@ -196,6 +232,12 @@ export default function Room({ code, user, leave }) {
             {isOwner && <button className="button primary" disabled={disabled || !playersReady}
               onClick={() => command('start')}>Начать партию</button>}
           </div>
+          {isOwner && <form className="row room-password" onSubmit={changePassword}>
+            <label>Новый пароль лобби<input name="roomPassword" type="password" minLength={4} maxLength={20}
+              autoComplete="new-password" required /></label>
+            <button className="button ghost" disabled={disabled}>Сменить пароль</button>
+            {passwordChanged && <p role="status">Пароль лобби изменён.</p>}
+          </form>}
         </section>}
         {room.phase === 'board' && <section className="card board">
           <h2>{isHost ? 'Выберите вопрос' : 'Игровое поле'}</h2>
@@ -214,6 +256,8 @@ export default function Room({ code, user, leave }) {
         {current && <section className="question-card">
           <span className="value-tag">{current.value} баллов</span>
           <h2>{current.prompt}</h2>
+          {current.media && <QuestionMedia key={current.id} media={current.media} roomCode={code}
+            startAt={current.mediaStartedAt} elapsed={Math.max(0, (now - current.mediaStartedAt) / 1000)} />}
           {isHost && <div className="host-answer"><span>Правильный ответ</span><strong>{current.answer}</strong></div>}
           {room.phase === 'oral' && <p className="oral-status">{actor?.id === user.id ?
             'Ваш ход. Ответьте устно ведущему.' : `Отвечает ${actor?.name ?? 'игрок'}.`}</p>}
@@ -230,6 +274,11 @@ export default function Room({ code, user, leave }) {
           </>}
           {room.phase === 'review' && <Review room={room} user={user} disabled={disabled} onQuestion={onQuestion} />}
           {isHost && room.phase !== 'review' && <div className="actions">
+            {current.media && ['preview', 'buzz'].includes(room.phase) && <>
+              {!current.media.type.startsWith('image/') && <button className="button secondary" disabled={disabled}
+                onClick={() => onQuestion('playMedia')}>Запустить медиа</button>}
+              <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skipMedia')}>Пропустить медиа</button>
+            </>}
             {room.phase === 'preview' && <button className="button primary" disabled={disabled}
               onClick={() => onQuestion('enable')}>Разрешить ответы</button>}
             {room.phase === 'oral' && <>
@@ -241,10 +290,15 @@ export default function Room({ code, user, leave }) {
             <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skip')}>Пропустить вопрос</button>
           </div>}
         </section>}
+        {room.final && room.phase !== 'interrupted' &&
+          <Final key={room.final.stageId} room={room} user={user} disabled={disabled} command={command} />}
         {['roundsComplete', 'interrupted'].includes(room.phase) && <section className="card">
           <h2>{phaseLabel[room.phase]}</h2>
           {room.phase === 'interrupted' && <p>Сервер был перезапущен. Для новой партии создайте комнату.</p>}
-          <button className="button primary" onClick={leave}>В главное меню</button>
+          {room.phase === 'roundsComplete' ? isHost ?
+            <button className="button primary" disabled={disabled} onClick={() => command('startFinal')}>Начать финал</button> :
+            <p>Ждём, пока ведущий начнёт финал.</p> :
+            <button className="button primary" onClick={leave}>В главное меню</button>}
         </section>}
       </div>
       <Players room={room} user={user} command={command} disabled={disabled} />

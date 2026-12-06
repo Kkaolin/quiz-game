@@ -1,0 +1,49 @@
+services:
+  app:
+    image: ${QUIZ_IMAGE:-quiz-game:local}
+    build:
+      context: .
+    environment:
+      DATABASE_URL: postgresql://quiz:${QUIZ_DB_PASSWORD:?Set a URL-safe database password}@database:5432/quiz
+      SECURE_COOKIES: "1"
+    depends_on:
+      database:
+        condition: service_healthy
+    volumes:
+      - media:/app/.data/media
+    restart: unless-stopped
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: quiz
+      POSTGRES_USER: quiz
+      POSTGRES_PASSWORD: ${QUIZ_DB_PASSWORD:?Set a database password}
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "quiz", "-d", "quiz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - database:/var/lib/postgresql/data
+    restart: unless-stopped
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      QUIZ_SITE_ADDRESS: ${QUIZ_SITE_ADDRESS:?Set the host name of the quiz}
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - proxy-config:/config
+    restart: unless-stopped
+
+volumes:
+  media:
+  database:
+  certificates:
+  proxy-config:
