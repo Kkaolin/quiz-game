@@ -49,6 +49,51 @@ test('Сервер сохраняет остаток времени при па�
   assert.equal(room.scoreLog.length, 2);
 });
 
+test('Споры рассматриваются по очереди, а отмена ответа прекращает оставшиеся споры', () => {
+  const host = { id: 'host', name: 'Ведущий' };
+  const answer = { id: 'answer', name: 'Отвечающий' };
+  const one = { id: 'first', name: 'Первый' };
+  const two = { id: 'second', name: 'Второй' };
+  const three = { id: 'third', name: 'Третий' };
+  const online = new Set([host, answer, one, two, three].map(member => member.id));
+  const room = newRoom({ code: 'ABC234', owner: host, passwordHash: 'unused', quiz });
+  room.members.push(...[answer, one, two, three].map(newMember));
+  const run = (actor, action, payload = {}) => applyCommand(room, actor.id, action, {
+    questionId: room.current?.id, ...payload,
+  }, 1000, online);
+
+  run(host, 'start');
+  run(host, 'open', { questionId: 'one' });
+  run(host, 'enable');
+  run(one, 'pass');
+  run(answer, 'buzz');
+  run(host, 'judge', { attemptId: room.current.attemptId, correct: true });
+
+  assert.throws(() => run(answer, 'challenge'), /другого игрока/u);
+  assert.throws(() => run(one, 'setChallengeMute', { memberId: two.id, muted: true }), /ведущий/u);
+  run(host, 'setChallengeMute', { memberId: one.id, muted: true });
+  assert.throws(() => run(one, 'challenge'), /ограничил/u);
+  run(host, 'setChallengeMute', { memberId: one.id, muted: false });
+  run(one, 'challenge');
+  assert.throws(() => run(one, 'challenge'), /уже оспорили/u);
+  run(two, 'challenge');
+  run(three, 'challenge');
+  const [first, second] = room.current.challenges;
+  assert.throws(() => run(host, 'close'), /рассмотрите/u);
+  assert.throws(() => run(two, 'resolveChallenge', { challengeId: first.id, accepted: true }), /ведущий/u);
+  assert.throws(() => run(host, 'resolveChallenge', { challengeId: second.id, accepted: true }), /очереди/u);
+  run(host, 'resolveChallenge', { challengeId: first.id, accepted: false });
+  assert.equal(room.members[2].score, -200);
+  run(host, 'resolveChallenge', { challengeId: second.id, accepted: true });
+  assert.throws(() => run(host, 'resolveChallenge', { challengeId: second.id, accepted: true }), /уже решён/u);
+  assert.throws(() => run(three, 'challenge'), /уже признан неверным/u);
+  assert.deepEqual(room.members.map(member => member.score), [0, -200, -200, 0, 0]);
+  assert.deepEqual(room.current.challenges.map(challenge => challenge.status), ['rejected', 'accepted', 'canceled']);
+  assert.equal(projectRoom(room, three.id, online, 1000).current.review.ownStatus, 'canceled');
+  run(host, 'close');
+  assert.equal(room.phase, 'board');
+});
+
 test('HTTP и Socket.IO проводят вопрос с тремя аккаунтами и реконнектом', { timeout: 25_000 }, async t => {
   const app = await makeApp({ dataDir: 'memory://' });
   app.http.listen(0, '127.0.0.1');
@@ -150,8 +195,25 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   assert.equal((await command(reconnected, 'judge', verdict, id)).ok, true);
   const review = await waitFor(two, room => room.phase === 'review');
   assert.equal(review.members.find(member => member.id === oral.current.responderId).score, 200);
-  assert.equal((await command(reconnected, 'close', { questionId })).ok, true);
+  const challenger = oral.current.responderId === first.id ? two : one;
+  assert.equal((await command(challenger, 'challenge', { questionId })).ok, true);
+  const pending = await waitFor(reconnected, room => room.current?.review?.next);
+  const disputed = await waitFor(challenger, room => room.current?.review?.ownStatus === 'pending');
+  assert.equal(disputed.current.review.next, undefined);
+  assert.equal((await command(reconnected, 'close', { questionId })).ok, false);
+  reconnected.client.disconnect();
+  await waitFor(challenger, room => room.paused);
+  const hostAfterChallenge = connect(host);
+  const restored = await waitFor(hostAfterChallenge, room => !room.paused && room.current?.review?.next);
+  assert.equal(restored.current.review.next.id, pending.current.review.next.id);
+  const disputeDecision = { questionId, challengeId: pending.current.review.next.id, accepted: true };
+  const decisionId = randomUUID();
+  assert.equal((await command(hostAfterChallenge, 'resolveChallenge', disputeDecision, decisionId)).ok, true);
+  assert.equal((await command(hostAfterChallenge, 'resolveChallenge', disputeDecision, decisionId)).ok, true);
+  const settled = await waitFor(two, room => room.current?.review?.overturned);
+  assert.equal(settled.members.find(member => member.id === oral.current.responderId).score, -200);
+  assert.equal((await command(hostAfterChallenge, 'close', { questionId })).ok, true);
   await waitFor(two, room => room.phase === 'board' && room.board[0].questions[0].used);
-  assert.equal((await command(reconnected, 'nextRound')).ok, true);
+  assert.equal((await command(hostAfterChallenge, 'nextRound')).ok, true);
   await waitFor(two, room => room.phase === 'roundsComplete');
 });

@@ -25,7 +25,7 @@ export function newRoom({ code, owner, quiz, passwordHash }) {
 }
 
 export function newMember(user) {
-  return { id: user.id, name: user.name, score: 0, ejected: false };
+  return { id: user.id, name: user.name, score: 0, ejected: false, challengeMuted: false };
 }
 
 export function roomMembers(room) {
@@ -145,8 +145,8 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
 
   requireThat(!room.paused, 'Партия на паузе до возвращения ведущего.', 409);
   requireThat(active.includes(room.phase), 'Команда недоступна на этом этапе.', 409);
-  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close'].includes(action)) {
-    requireThat(room.current?.id === payload.questionId, 'Этот вопрос уже закрыт или изменился.', 409);
+  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close', 'challenge', 'resolveChallenge'].includes(action)) {
+    requireThat(room.current && room.current.id === payload.questionId, 'Этот вопрос уже закрыт или изменился.', 409);
   }
   const current = room.current;
   switch (action) {
@@ -162,6 +162,7 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       room.current = {
         id: randomUUID(), questionId: question.id, value: question.value * round.multiplier,
         remainingMs: BUZZ_MS, responderId: null, attemptId: null, ineligible: [], penalties: [],
+        challenges: [],
       };
       room.phase = 'preview';
       break;
@@ -203,6 +204,42 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       requireThat(typeof payload.correct === 'boolean', 'Укажите решение ведущего.');
       judge(room, payload.correct, now);
       break;
+    case 'challenge': {
+      requireThat(!host && actorId !== current.responderId, 'Можно оспорить только ответ другого игрока.', 403);
+      requireThat(room.phase === 'review', 'Оспорить можно только засчитанный ответ.', 409);
+      requireThat(!memberFor(room, actorId).challengeMuted, 'Ведущий ограничил вам право оспаривания.', 403);
+      const challenges = current.challenges ??= [];
+      requireThat(!challenges.some(item => item.status === 'accepted'), 'Ответ уже признан неверным.', 409);
+      requireThat(!challenges.some(item => item.actorId === actorId), 'Вы уже оспорили ответ на этот вопрос.', 409);
+      challenges.push({ id: randomUUID(), actorId, status: 'pending' });
+      break;
+    }
+    case 'resolveChallenge': {
+      requireHost();
+      requireThat(room.phase === 'review', 'Этап оспаривания завершён.', 409);
+      requireThat(typeof payload.accepted === 'boolean', 'Укажите решение по оспариванию.');
+      const challenge = current.challenges?.find(item => item.status === 'pending');
+      requireThat(challenge && challenge.id === payload.challengeId, 'Этот спор уже решён или ещё не в очереди.', 409);
+      if (payload.accepted) {
+        challenge.status = 'accepted';
+        for (const waiting of current.challenges) {
+          if (waiting.status === 'pending') waiting.status = 'canceled';
+        }
+        room.lastOutcome = score(room, current.responderId, -2 * current.value, 'challenge-accepted');
+      } else {
+        challenge.status = 'rejected';
+        room.lastOutcome = score(room, challenge.actorId, -current.value, 'challenge-rejected');
+      }
+      break;
+    }
+    case 'setChallengeMute': {
+      requireHost();
+      const target = memberFor(room, payload.memberId);
+      requireThat(target && target.id !== room.hostId, 'Выберите игрока.', 404);
+      requireThat(typeof payload.muted === 'boolean', 'Укажите статус ограничения.');
+      target.challengeMuted = payload.muted;
+      break;
+    }
     case 'skip':
       requireHost();
       requireThat(['preview', 'buzz', 'oral'].includes(room.phase), 'Вопрос уже оценён.', 409);
@@ -211,6 +248,8 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
     case 'close':
       requireHost();
       requireThat(room.phase === 'review', 'Вопрос ещё не оценён.', 409);
+      requireThat(!current.challenges?.some(item => item.status === 'pending'),
+        'Сначала рассмотрите все ожидающие оспаривания.', 409);
       toBoard(room, room.lastOutcome);
       break;
     case 'nextRound': {
@@ -237,12 +276,15 @@ export function projectRoom(room, actorId, onlineIds, now) {
   const current = room.current;
   const question = selectedQuestion(room);
   const round = room.quiz.rounds[room.roundIndex];
+  const pending = current?.challenges?.filter(item => item.status === 'pending') ?? [];
   return {
     code: room.code, title: room.quiz.title, ownerId: room.ownerId, hostId: room.hostId,
     phase: room.phase, version: room.version, roundIndex: room.roundIndex,
     roundCount: room.quiz.rounds.length, serverNow: now, deadlineAt: room.deadlineAt,
     paused: Boolean(room.paused), remainingMs: room.paused?.remainingMs ?? null,
-    members: roomMembers(room).map(member => ({ ...member, online: onlineIds.has(member.id) })),
+    members: roomMembers(room).map(member => ({
+      ...member, challengeMuted: Boolean(member.challengeMuted), online: onlineIds.has(member.id),
+    })),
     board: round.topics.map(topic => ({
       name: topic.name,
       questions: topic.questions.map(item => ({
@@ -255,6 +297,14 @@ export function projectRoom(room, actorId, onlineIds, now) {
       responderId: current.responderId,
       ineligible: current.ineligible.includes(actorId),
       penaltyUntil: current.penalties.find(penalty => penalty.id === actorId)?.until ?? null,
+      ...(room.phase === 'review' && {
+        review: {
+          pendingCount: pending.length,
+          overturned: Boolean(current.challenges?.some(item => item.status === 'accepted')),
+          ownStatus: current.challenges?.find(item => item.actorId === actorId)?.status ?? null,
+          ...(isHost && { next: pending[0] ?? null }),
+        },
+      }),
     },
     lastOutcome: room.lastOutcome,
   };

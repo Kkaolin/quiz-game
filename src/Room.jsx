@@ -11,12 +11,16 @@ function outcomeText(outcome) {
   if (outcome.reason === 'skipped') return 'Ведущий пропустил вопрос.';
   if (outcome.reason === 'no-attempt') return 'В этом вопросе больше нет попыток.';
   const score = outcome.delta > 0 ? '+' + outcome.delta : outcome.delta;
+  if (outcome.reason === 'challenge-accepted') return `Оспаривание принято. ${outcome.text}: ${score} баллов.`;
+  if (outcome.reason === 'challenge-rejected') return `Оспаривание отклонено. ${outcome.text}: ${score} баллов.`;
   return outcome.reason === 'timeout' ? `${outcome.text}: время вышло, ${score} баллов` :
     `${outcome.text}: ${score} баллов`;
 }
 
 function Players({ room, user, command, disabled }) {
   const canManage = room.phase === 'lobby' && room.ownerId === user.id;
+  const canModerate = room.hostId === user.id &&
+    !['lobby', 'roundsComplete', 'interrupted'].includes(room.phase);
   const people = [...room.members].sort((a, b) => room.phase === 'lobby' ? 0 :
     Number(a.id === room.hostId) - Number(b.id === room.hostId) || b.score - a.score);
   return <aside className="card players">
@@ -29,7 +33,8 @@ function Players({ room, user, command, disabled }) {
         </div>
         <div className="player-name"><strong>{member.name}</strong> {member.id === user.id && <span>(вы)</span>}
           <small>{[member.id === room.hostId ? 'Ведущий' : 'Игрок',
-            member.id === room.ownerId && 'админ лобби', !member.online && 'не в сети'].filter(Boolean).join(' · ')}</small>
+            member.id === room.ownerId && 'админ лобби', !member.online && 'не в сети',
+            member.challengeMuted && 'споры запрещены'].filter(Boolean).join(' · ')}</small>
         </div>
         {room.phase !== 'lobby' && member.id !== room.hostId && <strong className="score">{member.score}</strong>}
       </div>
@@ -39,8 +44,52 @@ function Players({ room, user, command, disabled }) {
         {member.id !== room.ownerId && <button className="button ghost" disabled={disabled}
           onClick={() => command('kick', { memberId: member.id })}>Исключить</button>}
       </div>}
+      {canModerate && member.id !== room.hostId && <div className="player-actions">
+        <button className="button ghost" disabled={disabled}
+          aria-label={`${member.challengeMuted ? 'Разрешить' : 'Запретить'} споры для ${member.name}`}
+          onClick={() => command('setChallengeMute', { memberId: member.id, muted: !member.challengeMuted })}>
+          {member.challengeMuted ? 'Разрешить споры' : 'Запретить споры'}
+        </button>
+      </div>}
     </li>)}</ul>
   </aside>;
+}
+
+function Review({ room, user, disabled, onQuestion }) {
+  const { current } = room;
+  const { review } = current;
+  if (!review) return null;
+  if (room.hostId === user.id) {
+    const challenge = review.next;
+    if (!challenge) return <button className="button primary" disabled={disabled}
+      onClick={() => onQuestion('close')}>К игровому полю</button>;
+    const challenger = room.members.find(member => member.id === challenge.actorId);
+    return <section className="host-answer" aria-label="Решение по оспариванию">
+      <strong>{challenger?.name} оспаривает ответ</strong>
+      <span>В очереди на рассмотрение: {review.pendingCount}</span>
+      <div className="actions">
+        <button className="button primary" disabled={disabled}
+          onClick={() => onQuestion('resolveChallenge', { challengeId: challenge.id, accepted: true })}>
+          Принять спор
+        </button>
+        <button className="button secondary" disabled={disabled}
+          onClick={() => onQuestion('resolveChallenge', { challengeId: challenge.id, accepted: false })}>
+          Отклонить спор
+        </button>
+      </div>
+    </section>;
+  }
+  const muted = room.members.find(member => member.id === user.id)?.challengeMuted;
+  if (review.overturned) return <p className="muted">Ответ признан неверным. Оспаривание закрыто.</p>;
+  return <>
+    {review.pendingCount > 0 && <p className="muted" role="status">Ведущий рассматривает оспаривание.</p>}
+    {review.ownStatus === 'pending' && <p className="muted">Ваш спор отправлен.</p>}
+    {review.ownStatus === 'rejected' && <p className="muted">Ваш спор отклонён.</p>}
+    {current.responderId !== user.id && !review.ownStatus && (muted ?
+      <p className="muted">Ведущий ограничил вам право оспаривания.</p> :
+      <button className="button secondary" disabled={disabled}
+        onClick={() => onQuestion('challenge')}>Оспорить ответ</button>)}
+  </>;
 }
 
 export default function Room({ code, user, leave }) {
@@ -125,7 +174,8 @@ export default function Room({ code, user, leave }) {
   return <section className="room">
     <div className="room-head">
       <div><button className="text-button" onClick={leave}>Главное меню</button>
-        <h1>{room.title}</h1><p className="muted">{phaseLabel[room.phase]} · Комната {code}
+        <h1>{room.title}</h1><p className="muted">{current?.review?.overturned ? 'Ответ отменён' :
+          current?.review?.pendingCount ? 'Оспаривание' : phaseLabel[room.phase]} · Комната {code}
           {room.phase !== 'lobby' && ` · Раунд ${room.roundIndex + 1} из ${room.roundCount}`}</p></div>
       {remaining !== null && <div className="timer" aria-label="Оставшееся время">
         {Math.ceil(Math.max(0, remaining) / 1000)} <span>с</span></div>}
@@ -178,7 +228,8 @@ export default function Room({ code, user, leave }) {
                 onClick={() => onQuestion('pass')}>Пас</button>
             </div>
           </>}
-          {isHost && <div className="actions">
+          {room.phase === 'review' && <Review room={room} user={user} disabled={disabled} onQuestion={onQuestion} />}
+          {isHost && room.phase !== 'review' && <div className="actions">
             {room.phase === 'preview' && <button className="button primary" disabled={disabled}
               onClick={() => onQuestion('enable')}>Разрешить ответы</button>}
             {room.phase === 'oral' && <>
@@ -187,9 +238,7 @@ export default function Room({ code, user, leave }) {
               <button className="button secondary" disabled={disabled}
                 onClick={() => onQuestion('judge', { correct: false, attemptId: current.attemptId })}>Неверно</button>
             </>}
-            {room.phase === 'review' ? <button className="button primary" disabled={disabled}
-              onClick={() => onQuestion('close')}>К игровому полю</button> :
-              <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skip')}>Пропустить вопрос</button>}
+            <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skip')}>Пропустить вопрос</button>
           </div>}
         </section>}
         {['roundsComplete', 'interrupted'].includes(room.phase) && <section className="card">
