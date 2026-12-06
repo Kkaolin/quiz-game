@@ -64,7 +64,7 @@ jobs:
           name: quiz-image
       - run: docker load --input quiz-image.tar
       - run: docker run --detach --name quiz --publish 127.0.0.1:5173:5173 quiz-game:${{ github.sha }}
-      - run: curl --fail --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:5173/api/health
+      - run: curl --fail --retry 20 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:5173/api/health
       - run: curl --fail http://127.0.0.1:5173/manifest.webmanifest
       - if: always()
         run: docker logs quiz
