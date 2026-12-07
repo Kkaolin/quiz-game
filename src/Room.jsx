@@ -135,7 +135,7 @@ export default function Room({ code, user, leave }) {
       setRoom(previous => !previous || fresh.version >= previous.version ? fresh : previous);
       setOnline(true);
     });
-    const tick = setInterval(() => setNow(Date.now() + clock.current), 100);
+    const tick = setInterval(() => setNow(Date.now() + clock.current), 50);
     return () => {
       clearInterval(tick);
       socket.current = null;
