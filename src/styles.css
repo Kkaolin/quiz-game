@@ -46,7 +46,7 @@ main { max-width: 1200px; margin: auto; padding: 2.8rem 1.4rem 4rem; }
 }
 .brand-mark {
   width: 39px; height: 39px; border-radius: 9px;
-  background: #08060b url("/icons/quizorix-192.png") center / cover no-repeat;
+  background: #08060b url("/icons/quizorix-emblem-192.png") center / cover no-repeat;
 }
 .brand-accent { color: var(--accent); }
 .account { color: var(--muted); }

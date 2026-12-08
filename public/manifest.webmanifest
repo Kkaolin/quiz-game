@@ -9,7 +9,7 @@
   "background_color": "#100e13",
   "theme_color": "#100e13",
   "icons": [
-    { "src": "/icons/quizorix-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/quizorix-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icons/quizorix-emblem-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/quizorix-emblem-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }
