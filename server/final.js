@@ -3,7 +3,7 @@ import { requireThat } from './game.js';
 
 const VOTE_MS = 30_000;
 const BET_MS = 30_000;
-const ANSWER_MS = 10_000;
+const ANSWER_MS = 30_000;
 export const defaultFinalTopics = [{
   name: 'География', prompt: 'Как называется столица Исландии?', answer: 'Рейкьявик',
 }];

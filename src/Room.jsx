@@ -203,7 +203,10 @@ export default function Room({ code, user, leave }) {
   const actor = room.members.find(member => member.id === current?.responderId);
   const noQuestions = room.board.every(topic => topic.questions.every(question => question.used));
   const playersReady = room.members.length >= 3 && room.members.some(member => member.id === room.hostId && member.online);
-  const canTry = !disabled && !current?.ineligible && (current?.penaltyUntil ?? 0) <= now;
+  const previewing = room.phase === 'preview';
+  const secondsLeft = Math.ceil(Math.max(0, remaining ?? 0) / 1000);
+  const answersOpen = room.phase === 'buzz' && online && !room.paused && secondsLeft > 0;
+  const canTry = !disabled && answersOpen && !current?.ineligible && (current?.penaltyUntil ?? 0) <= now;
   const onQuestion = (action, extra) => command(action, { ...extra, questionId: current.id });
 
   return <section className="room">
@@ -213,8 +216,8 @@ export default function Room({ code, user, leave }) {
           current?.review?.pendingCount ? 'Оспаривание' : (phaseLabel[room.phase] ??
             (room.phase === 'finished' ? 'Партия завершена' : 'Финал'))} · Комната {code}
           {room.phase !== 'lobby' && ` · Раунд ${room.roundIndex + 1} из ${room.roundCount}`}</p></div>
-      {remaining !== null && <div className="timer" aria-label="Оставшееся время">
-        {Math.ceil(Math.max(0, remaining) / 1000)} <span>с</span></div>}
+      {!previewing && remaining !== null && <div className="timer" aria-label="Оставшееся время">
+        {secondsLeft} <span>с</span></div>}
     </div>
     {!online && <p className="notice" role="status">Связь потеряна. Восстанавливаем подключение…</p>}
     {room.paused && <p className="notice" role="status">Пауза до возвращения ведущего.</p>}
@@ -256,15 +259,22 @@ export default function Room({ code, user, leave }) {
         {current && <section className="question-card">
           <span className="value-tag">{current.value} баллов</span>
           <h2>{current.prompt}</h2>
+          {(previewing || room.phase === 'buzz') && <div className="answer-signal" data-open={answersOpen}>
+            <div className="answer-signal-label">
+              <span role="status">{room.paused ? 'Отсчёт на паузе' : answersOpen ? 'Можно отвечать' :
+                previewing && secondsLeft > 0 ? 'До начала ответов' :
+                  previewing ? 'Ответы открываются…' : 'Приём ответов закрывается…'}</span>
+              {previewing && secondsLeft > 0 && <span role="timer">{secondsLeft} с</span>}
+            </div>
+            <div className="answer-signal-bar" aria-hidden="true" />
+          </div>}
           {current.media && <QuestionMedia key={current.id} media={current.media} roomCode={code}
             startAt={current.mediaStartedAt} elapsed={Math.max(0, (now - current.mediaStartedAt) / 1000)} />}
           {isHost && <div className="host-answer"><span>Правильный ответ</span><strong>{current.answer}</strong></div>}
           {room.phase === 'oral' && <p className="oral-status">{actor?.id === user.id ?
             'Ваш ход. Ответьте устно ведущему.' : `Отвечает ${actor?.name ?? 'игрок'}.`}</p>}
           {!isHost && ['preview', 'buzz'].includes(room.phase) && <>
-            <p className="muted">{current.ineligible ? 'Вы пропустили вопрос или уже отвечали.' :
-              room.phase === 'preview' ? 'Дождитесь сигнала ведущего. За раннее нажатие — пауза 3 секунды.' :
-                'Первый нажавший получает право ответа.'}</p>
+            {current.ineligible && <p className="muted">Вы пропустили вопрос или уже отвечали.</p>}
             <div className="actions">
               <button className="button buzz" disabled={!canTry} onClick={() => onQuestion('buzz')}>
                 {(current.penaltyUntil ?? 0) > now ? 'Фальстарт' : 'Ответить'}</button>
@@ -279,8 +289,6 @@ export default function Room({ code, user, leave }) {
                 onClick={() => onQuestion('playMedia')}>Запустить медиа</button>}
               <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skipMedia')}>Пропустить медиа</button>
             </>}
-            {room.phase === 'preview' && <button className="button primary" disabled={disabled}
-              onClick={() => onQuestion('enable')}>Разрешить ответы</button>}
             {room.phase === 'oral' && <>
               <button className="button primary" disabled={disabled}
                 onClick={() => onQuestion('judge', { correct: true, attemptId: current.attemptId })}>Верно</button>

@@ -31,13 +31,24 @@ test('Сервер сохраняет остаток времени при па�
   run(host, 'start', {}, 0);
   run(host, 'open', { questionId: 'one' }, 100);
   const questionId = room.current.id;
-  run(first, 'buzz', { questionId }, 200);
-  run(host, 'enable', { questionId }, 500);
-  assert.throws(() => run(first, 'buzz', { questionId }, 600), /блокировки/u);
-  assert.equal(projectRoom(room, first.id, online, 600).current.answer, undefined);
-  run(second, 'buzz', { questionId }, 2000);
+  assert.equal(room.phase, 'preview');
+  assert.equal(room.deadlineAt, 5100);
+  setHostOnline(room, false, 1100);
+  assert.equal(room.paused.remainingMs, 4000);
+  assert.equal(expire(room, 2000), false);
+  setHostOnline(room, true, 2100);
+  assert.equal(room.deadlineAt, 6100);
+  run(first, 'buzz', { questionId }, 5900);
+  assert.equal(room.current.responderId, null);
+  assert.equal(expire(room, 6099), false);
+  assert.equal(expire(room, 6100), true);
+  assert.equal(room.phase, 'buzz');
+  assert.equal(room.deadlineAt, 16_100);
+  assert.throws(() => run(first, 'buzz', { questionId }, 6200), /блокировки/u);
+  assert.equal(projectRoom(room, first.id, online, 6200).current.answer, undefined);
+  run(second, 'buzz', { questionId }, 7600);
   const attemptId = room.current.attemptId;
-  setHostOnline(room, false, 3000);
+  setHostOnline(room, false, 8600);
   assert.equal(room.paused.remainingMs, 14_000);
   assert.equal(expire(room, 60_000), false);
   setHostOnline(room, true, 60_000);
@@ -61,13 +72,15 @@ test('Споры рассматриваются по очереди, а отме
   const online = new Set([host, answer, one, two, three].map(member => member.id));
   const room = newRoom({ code: 'ABC234', owner: host, passwordHash: 'unused', quiz });
   room.members.push(...[answer, one, two, three].map(newMember));
+  let now = 1000;
   const run = (actor, action, payload = {}) => applyCommand(room, actor.id, action, {
     questionId: room.current?.id, ...payload,
-  }, 1000, online);
+  }, now, online);
 
   run(host, 'start');
   run(host, 'open', { questionId: 'one' });
-  run(host, 'enable');
+  now += 5000;
+  expire(room, now);
   run(one, 'pass');
   run(answer, 'buzz');
   run(host, 'judge', { attemptId: room.current.attemptId, correct: true });
@@ -92,7 +105,7 @@ test('Споры рассматриваются по очереди, а отме
   assert.throws(() => run(three, 'challenge'), /уже признан неверным/u);
   assert.deepEqual(room.members.map(member => member.score), [0, -200, -200, 0, 0]);
   assert.deepEqual(room.current.challenges.map(challenge => challenge.status), ['rejected', 'accepted', 'canceled']);
-  assert.equal(projectRoom(room, three.id, online, 1000).current.review.ownStatus, 'canceled');
+  assert.equal(projectRoom(room, three.id, online, now).current.review.ownStatus, 'canceled');
   run(host, 'close');
   assert.equal(room.phase, 'board');
 });
@@ -174,7 +187,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
     clients.push(peer);
     return peer;
   }
-  function waitFor(peer, check) {
+  function waitFor(peer, check, timeoutMs = 4000) {
     if (peer.room && check(peer.room)) return Promise.resolve(peer.room);
     return new Promise((resolve, reject) => {
       const onSnapshot = room => {
@@ -186,7 +199,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
       const timeout = setTimeout(() => {
         peer.client.off('room:snapshot', onSnapshot);
         reject(new Error('Ожидался другой снимок комнаты'));
-      }, 4000);
+      }, timeoutMs);
       peer.client.on('room:snapshot', onSnapshot);
     });
   }
@@ -216,8 +229,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   assert.equal((await command(owner, 'skipMedia', { questionId })).ok, true);
   await waitFor(one, room => room.current?.media === null);
   assert.equal((await getMedia(first)).status, 403);
-  assert.equal((await command(owner, 'enable', { questionId })).ok, true);
-  await waitFor(two, room => room.phase === 'buzz');
+  await waitFor(two, room => room.phase === 'buzz', 8000);
   const attempts = await Promise.all([command(one, 'buzz', { questionId }), command(two, 'buzz', { questionId })]);
   assert.equal(attempts.filter(result => result.ok).length, 1);
   const oral = await waitFor(owner, room => room.phase === 'oral');
@@ -262,6 +274,8 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   })).ok, true);
   const written = await waitFor(one, room => room.phase === 'finalSpecialAnswer');
   assert.equal(written.final.question.prompt, 'Сколько дней в неделе?');
+  assert.ok(written.deadlineAt - written.serverNow > 28_000);
+  assert.ok(written.deadlineAt - written.serverNow <= 30_000);
   for (const [peer, text] of [[one, 'Семь'], [two, 'Восемь']]) {
     assert.equal((await command(peer, 'finalAnswer', { stageId: written.final.stageId, text })).ok, true);
   }
@@ -298,11 +312,13 @@ test('Обычный финал разрешает ничью в голосов�
   assert.equal(projectRoom(room, second.id, online, 100).final.bet, null);
   assert.equal(expire(room, 30_100), true);
   run(host, 'finalOpen', {}, 30_100);
+  assert.equal(room.deadlineAt, 60_100);
   assert.equal(projectRoom(room, first.id, online, 30_100).final.question.answer, undefined);
   run(first, 'finalAnswer', { text: 'Один' }, 30_200);
-  assert.equal(expire(room, 40_100), true);
-  assert.equal(projectRoom(room, second.id, online, 40_100).final.answers, undefined);
-  run(host, 'finalJudge', { correctIds: [first.id] }, 40_100);
+  assert.equal(expire(room, 60_099), false);
+  assert.equal(expire(room, 60_100), true);
+  assert.equal(projectRoom(room, second.id, online, 60_100).final.answers, undefined);
+  run(host, 'finalJudge', { correctIds: [first.id] }, 60_100);
   assert.deepEqual(room.final.winners, [first.id, second.id]);
   assert.equal(room.members[1].score, 101);
   assert.equal(room.members[2].score, 101);

@@ -45,9 +45,11 @@ try {
   await host.getByRole('button', { name: 'Начать партию' }).click();
   for (const [points, player] of [[100, one], [200, two]]) {
     await host.getByRole('button', { name: `Космос, ${points} баллов` }).click();
-    await host.getByRole('button', { name: 'Разрешить ответы' }).click();
-    await player.getByText('Первый нажавший получает право ответа.').waitFor();
-    await player.getByRole('button', { name: 'Ответить', exact: true }).click();
+    const answer = player.getByRole('button', { name: 'Ответить', exact: true });
+    await player.getByRole('timer').waitFor();
+    assert.equal(await answer.isDisabled(), true);
+    await player.locator('.answer-signal').getByText('Можно отвечать', { exact: true }).waitFor();
+    await answer.click();
     await host.getByRole('button', { name: 'Верно', exact: true }).click();
     await host.getByRole('button', { name: 'К игровому полю' }).click();
   }
@@ -67,6 +69,9 @@ try {
   await two.getByLabel('Ставка от 1 до 200').fill('1');
   await two.getByRole('button', { name: 'Подтвердить ставку' }).click();
   await host.getByRole('button', { name: 'Показать вопрос' }).click();
+  await one.getByLabel('Твой ответ').waitFor();
+  const finalSeconds = Number.parseInt(await one.getByLabel('Оставшееся время').innerText(), 10);
+  assert.ok(finalSeconds >= 28 && finalSeconds <= 30);
   assert.equal(await one.getByText('Рейкьявик', { exact: true }).count(), 0);
   await one.getByLabel('Твой ответ').fill('Рейкьявик');
   await one.getByRole('button', { name: 'Отправить ответ' }).click();

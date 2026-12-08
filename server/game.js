@@ -14,6 +14,7 @@ export function requireThat(condition, message, status = 400) {
 
 const active = ['board', 'preview', 'buzz', 'oral', 'review'];
 const inPlay = phase => active.includes(phase) || phase === 'roundsComplete' || phase.startsWith('final');
+const QUESTION_PREVIEW_MS = 5_000;
 const BUZZ_MS = 10_000;
 const ORAL_MS = 15_000;
 
@@ -88,7 +89,10 @@ function judge(room, correct, now, timedOut = false) {
 
 export function expire(room, now) {
   if (room.paused || room.deadlineAt === null || room.deadlineAt > now) return false;
-  if (room.phase === 'buzz') {
+  if (room.phase === 'preview') {
+    room.phase = 'buzz';
+    room.deadlineAt = now + BUZZ_MS;
+  } else if (room.phase === 'buzz') {
     toBoard(room, { reason: 'no-attempt' });
   } else if (room.phase === 'oral') {
     judge(room, false, now, true);
@@ -157,7 +161,7 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
     return;
   }
   requireThat(active.includes(room.phase), 'Команда недоступна на этом этапе.', 409);
-  if (['enable', 'buzz', 'pass', 'judge', 'skip', 'close', 'challenge', 'resolveChallenge', 'playMedia', 'skipMedia'].includes(action)) {
+  if (['buzz', 'pass', 'judge', 'skip', 'close', 'challenge', 'resolveChallenge', 'playMedia', 'skipMedia'].includes(action)) {
     requireThat(room.current && room.current.id === payload.questionId, 'Этот вопрос уже закрыт или изменился.', 409);
   }
   const current = room.current;
@@ -177,14 +181,9 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
         challenges: [],
       };
       room.phase = 'preview';
+      room.deadlineAt = now + QUESTION_PREVIEW_MS;
       break;
     }
-    case 'enable':
-      requireHost();
-      requireThat(room.phase === 'preview', 'Приём попыток уже открыт.', 409);
-      room.phase = 'buzz';
-      room.deadlineAt = now + BUZZ_MS;
-      break;
     case 'playMedia':
     case 'skipMedia':
       requireHost();
