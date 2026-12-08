@@ -30,8 +30,10 @@ CREATE TABLE IF NOT EXISTS rooms (
 CREATE TABLE IF NOT EXISTS media (
   id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id),
-  type text NOT NULL
+  type text NOT NULL,
+  data bytea
 );
+ALTER TABLE media ADD COLUMN IF NOT EXISTS data bytea;
 `;
 
 export async function connectDatabase(options) {

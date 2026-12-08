@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rmdir, unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join as joinPath } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { io } from 'socket.io-client';
 import { applyCommand, expire, newMember, newRoom, projectRoom, setHostOnline } from '../server/game.js';
@@ -55,12 +53,42 @@ test('Сервер сохраняет остаток времени при па�
   assert.equal(room.deadlineAt, 74_000);
   assert.equal(expire(room, 74_000), true);
   assert.equal(room.members[2].score, -200);
-  assert.equal(room.deadlineAt, 82_500);
+  assert.equal(room.deadlineAt, 84_000);
+  assert.equal(room.current.id, questionId);
+  assert.throws(() => run(second, 'buzz', { questionId }, 74_500), /уже пропустили вопрос или отвечали/u);
   run(first, 'buzz', { questionId }, 75_000);
   assert.throws(() => run(host, 'judge', { questionId, attemptId, correct: true }, 75_500), /закрыта/u);
   run(host, 'judge', { questionId, attemptId: room.current.attemptId, correct: true }, 76_000);
   assert.equal(room.members[1].score, 200);
   assert.equal(room.scoreLog.length, 2);
+});
+
+test('Ошибки исключают игроков из вопроса, а после последней попытки вопрос остаётся на экране', () => {
+  const host = { id: 'host', name: 'Ведущий' };
+  const first = { id: 'first', name: 'Первый' };
+  const second = { id: 'second', name: 'Второй' };
+  const online = new Set([host.id, first.id, second.id]);
+  const room = newRoom({ code: 'ABC234', owner: host, passwordHash: 'unused', quiz });
+  room.members.push(newMember(first), newMember(second));
+  const run = (actor, action, payload, time) => applyCommand(room, actor.id, action, payload, time, online);
+  run(host, 'start', {}, 0);
+  run(host, 'open', { questionId: 'one' }, 100);
+  const questionId = room.current.id;
+  assert.equal(expire(room, 5100), true);
+  run(first, 'buzz', { questionId }, 15_099);
+  run(host, 'judge', { questionId, attemptId: room.current.attemptId, correct: false }, 16_000);
+  assert.equal(room.phase, 'buzz');
+  assert.equal(room.deadlineAt, 26_000);
+  assert.equal(projectRoom(room, first.id, online, 16_000).current.ineligible, true);
+  assert.equal(projectRoom(room, second.id, online, 16_000).current.ineligible, false);
+  run(second, 'buzz', { questionId }, 17_000);
+  run(host, 'judge', { questionId, attemptId: room.current.attemptId, correct: false }, 18_000);
+  assert.equal(room.phase, 'exhausted');
+  assert.equal(room.current.id, questionId);
+  assert.equal(room.deadlineAt, null);
+  assert.deepEqual(room.members.map(member => member.score), [0, -200, -200]);
+  run(host, 'close', { questionId }, 19_000);
+  assert.equal(room.phase, 'board');
 });
 
 test('Споры рассматриваются по очереди, а отмена ответа прекращает оставшиеся споры', () => {
@@ -111,9 +139,7 @@ test('Споры рассматриваются по очереди, а отме
 });
 
 test('HTTP и Socket.IO проводят вопрос с тремя аккаунтами и реконнектом', { timeout: 25_000 }, async t => {
-  const mediaDirectory = await mkdtemp(joinPath(tmpdir(), 'quiz-media-'));
-  let uploadedId;
-  const app = await makeApp({ dataDir: 'memory://', mediaDirectory });
+  const app = await makeApp({ dataDir: 'memory://' });
   app.http.listen(0, '127.0.0.1');
   await once(app.http, 'listening');
   const base = 'http://127.0.0.1:' + app.http.address().port;
@@ -121,14 +147,12 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   t.after(async () => {
     for (const peer of clients) peer.client.disconnect();
     await app.close();
-    if (uploadedId) await unlink(joinPath(mediaDirectory, uploadedId));
-    await rmdir(mediaDirectory);
   });
 
-  async function request(path, { method = 'GET', body, cookie } = {}) {
+  async function request(path, { method = 'GET', body, cookie, type = 'application/json' } = {}) {
     const response = await fetch(base + '/api' + path, {
       method,
-      headers: { ...(cookie && { cookie }), ...(body && { 'Content-Type': 'application/json' }) },
+      headers: { ...(cookie && { cookie }), ...(body && { 'Content-Type': type }) },
       body: body && JSON.stringify(body),
     });
     return {
@@ -153,13 +177,30 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   const file = await upload(image, 'image/png');
   assert.equal(file.status, 201);
   const media = await file.json();
-  uploadedId = media.id;
   const playable = structuredClone(quiz);
   playable.rounds[0].topics[0].questions[0].media = media;
   assert.equal((await request('/quizzes', { method: 'POST', body: playable, cookie: first.cookie })).status, 403);
   const authored = await request('/quizzes', { method: 'POST', body: playable, cookie: host.cookie });
   assert.equal(authored.status, 201);
   assert.equal((await request('/quizzes/' + authored.data.id, { cookie: first.cookie })).status, 404);
+  const exportPath = '/quizzes/' + authored.data.id + '/export';
+  assert.equal((await request(exportPath, { cookie: first.cookie })).status, 404);
+  const pack = await request(exportPath, { cookie: host.cookie });
+  assert.equal(pack.status, 200);
+  assert.deepEqual(Buffer.from(pack.data.assets[0].data, 'base64'), image);
+  const importFile = body => request('/quizzes/import', {
+    method: 'POST', body, type: 'application/vnd.quiz-game+json', cookie: first.cookie,
+  });
+  assert.equal((await importFile({ ...pack.data, assets: [] })).status, 400);
+  assert.deepEqual((await request('/quizzes', { cookie: first.cookie })).data, []);
+  const imported = await importFile(pack.data);
+  assert.equal(imported.status, 201);
+  assert.notEqual(imported.data.id, authored.data.id);
+  const copied = imported.data.rounds[0].topics[0].questions[0].media;
+  assert.notEqual(copied.id, media.id);
+  const copiedBytes = await fetch(base + '/api/media/' + copied.id, { headers: { cookie: first.cookie } });
+  assert.equal(copiedBytes.status, 200);
+  assert.deepEqual(Buffer.from(await copiedBytes.arrayBuffer()), image);
   const created = await request('/rooms', {
     method: 'POST', body: { quizId: authored.data.id, password: '1234' }, cookie: host.cookie,
   });

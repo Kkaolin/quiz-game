@@ -204,4 +204,5 @@ select {
   .account > span { display: none; }
   .board-row { grid-template-columns: minmax(0, 1fr); }
   .section-title .actions { width: 100%; }
+  .quiz-list li { align-items: flex-start; flex-direction: column; }
 }

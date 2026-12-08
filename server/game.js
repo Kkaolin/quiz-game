@@ -12,7 +12,7 @@ export function requireThat(condition, message, status = 400) {
   if (!condition) throw new GameError(message, status);
 }
 
-const active = ['board', 'preview', 'buzz', 'oral', 'review'];
+const active = ['board', 'preview', 'buzz', 'oral', 'review', 'exhausted'];
 const inPlay = phase => active.includes(phase) || phase === 'roundsComplete' || phase.startsWith('final');
 const QUESTION_PREVIEW_MS = 5_000;
 const BUZZ_MS = 10_000;
@@ -79,12 +79,13 @@ function judge(room, correct, now, timedOut = false) {
   current.ineligible.push(current.responderId);
   current.responderId = null;
   current.attemptId = null;
-  if (current.remainingMs > 0 && available(room)) {
+  if (available(room)) {
     room.phase = 'buzz';
-    room.deadlineAt = now + current.remainingMs;
+    room.deadlineAt = now + BUZZ_MS;
     return;
   }
-  toBoard(room, outcome);
+  room.phase = 'exhausted';
+  room.deadlineAt = null;
 }
 
 export function expire(room, now) {
@@ -177,7 +178,7 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       room.lastOutcome = null;
       room.current = {
         id: randomUUID(), questionId: question.id, value: question.value * round.multiplier,
-        remainingMs: BUZZ_MS, responderId: null, attemptId: null, ineligible: [], penalties: [],
+        responderId: null, attemptId: null, ineligible: [], penalties: [],
         challenges: [],
       };
       room.phase = 'preview';
@@ -202,7 +203,6 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
         current.penalties = current.penalties.filter(penalty => penalty.id !== actorId);
         current.penalties.push({ id: actorId, until: now + 3_000 });
       } else {
-        current.remainingMs = room.deadlineAt - now;
         current.responderId = actorId;
         current.attemptId = randomUUID();
         room.phase = 'oral';
@@ -277,7 +277,7 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       break;
     case 'close':
       requireHost();
-      requireThat(room.phase === 'review', 'Вопрос ещё не оценён.', 409);
+      requireThat(['review', 'exhausted'].includes(room.phase), 'Вопрос ещё не оценён.', 409);
       requireThat(!current.challenges?.some(item => item.status === 'pending'),
         'Сначала рассмотрите все ожидающие оспаривания.', 409);
       toBoard(room, room.lastOutcome);

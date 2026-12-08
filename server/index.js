@@ -10,6 +10,7 @@ import { GameError, requireThat } from './game.js';
 import { boundedText, validateQuiz } from './quizzes.js';
 import { createRooms, validateCode } from './rooms.js';
 import { attachMedia, authorizeQuizMedia } from './media.js';
+import { attachQuizPackages } from './quiz-package.js';
 
 const SESSION_AGE = 7 * 24 * 60 * 60 * 1000;
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -210,6 +211,7 @@ export async function makeApp(options = {}) {
     res.status(204).end();
   });
   attachMedia(app, { db, rooms, authorize, admit, mediaDirectory: options.mediaDirectory });
+  attachQuizPackages(app, { db, authorize, admit, mediaDirectory: options.mediaDirectory });
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Такого запроса нет.' }));
 
   const dist = resolve(options.dist ?? 'dist');
@@ -217,7 +219,11 @@ export async function makeApp(options = {}) {
   app.get(/^\/(?:room\/[A-HJ-NP-Z2-9]{6})?$/u, (_req, res) => res.sendFile(resolve(dist, 'index.html')));
   app.use((err, _req, res, _next) => {
     if (err instanceof GameError) return res.status(err.status).json({ error: err.message });
-    if (err.status === 400 || err.status === 413) {
+    if (err.status === 413) {
+      res.status(413).json({ error: 'Файл превышает допустимый размер.' });
+      return;
+    }
+    if (err.status === 400) {
       return res.status(err.status).json({ error: 'Проверьте размер и формат данных.' });
     }
     console.error(err);

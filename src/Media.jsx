@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 
+const formats = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp',
+  mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg',
+  m4a: 'audio/mp4', mp4: 'video/mp4', webm: 'video/webm',
+};
+
 export function MediaField({ media, change, onBusy }) {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -11,10 +17,9 @@ export function MediaField({ media, change, onBusy }) {
     onBusy(true);
     setNotice('');
     try {
-      const type = file.type || ({
-        jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif',
-        mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4',
-      })[file.name.split('.').at(-1).toLowerCase()];
+      const extension = file.name.split('.').at(-1).toLowerCase();
+      const type = (Object.hasOwn(formats, extension) ? formats[extension] : undefined) ??
+        Object.values(formats).find(format => format === file.type);
       if (!type || file.size > 10 * 1024 * 1024) throw new Error('Выберите поддерживаемый файл до 10 МБ.');
       const response = await fetch('/api/media', { method: 'POST', headers: { 'Content-Type': type }, body: file });
       const data = await response.json();
@@ -28,8 +33,9 @@ export function MediaField({ media, change, onBusy }) {
     }
   }
   return <div className="media-field">
-    <label>{busy ? 'Загружаем файл…' : 'Вложение до 10 МБ'}
-      <input type="file" accept=".jpg,.jpeg,.png,.gif,.mp3,.wav,.mp4" disabled={busy} onChange={upload} />
+    <label>{busy ? 'Загружаем файл…' : 'Картинка, музыка или видео до 10 МБ'}
+      <input type="file" accept={Object.keys(formats).map(extension => '.' + extension).join(',')}
+        disabled={busy} onChange={upload} />
     </label>
     {notice && <p role="alert">{notice}</p>}
     {media && <div className="actions">

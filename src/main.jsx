@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, demoQuiz } from './api.js';
+import { api, demoQuiz, downloadQuiz, importQuiz } from './api.js';
 import Editor from './Editor.jsx';
 import Room from './Room.jsx';
 import './styles.css';
@@ -52,8 +52,10 @@ function Dashboard({ user, code, enter, clearCode }) {
   const [quizzes, setQuizzes] = useState([]);
   const [mode, setMode] = useState(null);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const quizFile = useRef(null);
   useEffect(() => {
     let active = true;
     api('/quizzes').then(items => { if (active) setQuizzes(items); })
@@ -68,6 +70,7 @@ function Dashboard({ user, code, enter, clearCode }) {
 
   async function run(task) {
     setError('');
+    setNotice('');
     setBusy(true);
     try {
       await task();
@@ -76,6 +79,17 @@ function Dashboard({ user, code, enter, clearCode }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  function loadQuizFile(event) {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    void run(async () => {
+      const quiz = await importQuiz(file);
+      remember(quiz);
+      setNotice(`Квиз «${quiz.title}» загружен как отдельная копия.`);
+    });
   }
 
   function join(event) {
@@ -112,6 +126,7 @@ function Dashboard({ user, code, enter, clearCode }) {
       {code && <button className="text-button" onClick={clearCode}>Вернуться в главное меню</button>}
     </div>
     {error && <p className="error" role="alert">{error}</p>}
+    {notice && <p className="notice" role="status">{notice}</p>}
     <div className="dashboard">
       {!code && <form className="card" onSubmit={createRoom}>
         <h2>Создать лобби</h2>
@@ -140,14 +155,22 @@ function Dashboard({ user, code, enter, clearCode }) {
           <button className="button secondary" disabled={busy}
             onClick={() => void run(async () => remember(await api('/quizzes', { method: 'POST', body: demoQuiz })))}>
             Добавить демо-квиз</button>
+          <input ref={quizFile} type="file" accept=".json,application/json,application/vnd.quiz-game+json"
+            aria-label="Файл квиза" hidden onChange={loadQuizFile} />
+          <button type="button" className="button secondary" disabled={busy || loading}
+            onClick={() => quizFile.current.click()}>Загрузить из файла</button>
           <button className="button primary" onClick={() => { setError(''); setMode({ kind: 'new' }); }}>Новый квиз</button>
         </div></div>
       {!loading && !quizzes.length && <p>Добавьте демо-квиз или напишите свои вопросы.</p>}
       {quizzes.length > 0 && <ul className="quiz-list">{quizzes.map(quiz => <li key={quiz.id}>
         <strong>{quiz.title}</strong>
-        <button className="button ghost" disabled={busy} onClick={() => void run(async () => {
-          setMode({ kind: 'edit', quiz: await api('/quizzes/' + quiz.id) });
-        })}>Редактировать</button>
+        <div className="actions">
+          <button className="button ghost" disabled={busy}
+            onClick={() => void run(() => downloadQuiz(quiz))}>Скачать квиз</button>
+          <button className="button ghost" disabled={busy} onClick={() => void run(async () => {
+            setMode({ kind: 'edit', quiz: await api('/quizzes/' + quiz.id) });
+          })}>Редактировать</button>
+        </div>
       </li>)}</ul>}
     </section>}
     {!code && mode && <Editor key={mode.quiz?.id ?? 'new'} initial={mode.quiz} save={save} cancel={() => setMode(null)} />}

@@ -31,6 +31,17 @@ try {
   assert.equal(await two.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
   await host.getByRole('button', { name: 'Добавить демо-квиз' }).click();
+  const [download] = await Promise.all([
+    host.waitForEvent('download'),
+    host.getByRole('button', { name: 'Скачать квиз', exact: true }).click(),
+  ]);
+  assert.match(download.suggestedFilename(), /\.quiz\.json$/u);
+  const [picker] = await Promise.all([
+    one.waitForEvent('filechooser'),
+    one.getByRole('button', { name: 'Загрузить из файла' }).click(),
+  ]);
+  await picker.setFiles(await download.path());
+  await one.getByText('Квиз «Вечер вопросов» загружен как отдельная копия.').waitFor();
   const create = host.locator('form').filter({ has: host.getByRole('heading', { name: 'Создать лобби' }) });
   await create.getByLabel('Квиз').selectOption({ label: 'Вечер вопросов' });
   await create.getByLabel('Пароль комнаты').fill('4321');
@@ -49,6 +60,16 @@ try {
     await player.getByRole('timer').waitFor();
     assert.equal(await answer.isDisabled(), true);
     await player.locator('.answer-signal').getByText('Можно отвечать', { exact: true }).waitFor();
+    if (points === 100) {
+      const question = await one.locator('.question-card h2').innerText();
+      const retrying = two.getByRole('button', { name: 'Ответить', exact: true });
+      await retrying.click();
+      await host.getByRole('button', { name: 'Неверно', exact: true }).click();
+      await two.getByText('Вы пропустили вопрос или уже отвечали.').waitFor();
+      assert.equal(await retrying.isDisabled(), true);
+      assert.equal(await one.locator('.question-card h2').innerText(), question);
+      await one.locator('.answer-signal').getByText('Можно отвечать', { exact: true }).waitFor();
+    }
     await answer.click();
     await host.getByRole('button', { name: 'Верно', exact: true }).click();
     await host.getByRole('button', { name: 'К игровому полю' }).click();
@@ -66,7 +87,7 @@ try {
   await host.getByRole('button', { name: 'География' }).click();
   await one.getByLabel('Ставка от 1 до 100').fill('100');
   await one.getByRole('button', { name: 'Подтвердить ставку' }).click();
-  await two.getByLabel('Ставка от 1 до 200').fill('1');
+  await two.getByLabel('Ставка от 1 до 100').fill('1');
   await two.getByRole('button', { name: 'Подтвердить ставку' }).click();
   await host.getByRole('button', { name: 'Показать вопрос' }).click();
   await one.getByLabel('Твой ответ').waitFor();

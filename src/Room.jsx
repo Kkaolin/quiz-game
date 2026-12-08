@@ -6,6 +6,7 @@ import { api } from './api.js';
 
 const phaseLabel = {
   lobby: 'Лобби', board: 'Игровое поле', preview: 'Вопрос открыт', buzz: 'Можно отвечать',
+  exhausted: 'Попытки закончились',
   oral: 'Устный ответ', review: 'Ответ засчитан', roundsComplete: 'Раунды завершены', interrupted: 'Партия прервана',
 };
 
@@ -24,7 +25,7 @@ function Players({ room, user, command, disabled }) {
   const [renaming, setRenaming] = useState(null);
   const canManage = room.phase === 'lobby' && room.ownerId === user.id;
   const canModerate = room.hostId === user.id &&
-    ['board', 'preview', 'buzz', 'oral', 'review'].includes(room.phase);
+    ['board', 'preview', 'buzz', 'oral', 'review', 'exhausted'].includes(room.phase);
   const people = [...room.members].sort((a, b) => room.phase === 'lobby' ? 0 :
     Number(a.id === room.hostId) - Number(b.id === room.hostId) || b.score - a.score);
   return <aside className="card players">
@@ -283,7 +284,10 @@ export default function Room({ code, user, leave }) {
             </div>
           </>}
           {room.phase === 'review' && <Review room={room} user={user} disabled={disabled} onQuestion={onQuestion} />}
-          {isHost && room.phase !== 'review' && <div className="actions">
+          {room.phase === 'exhausted' && <p className="muted">У игроков больше нет попыток на этот вопрос.</p>}
+          {isHost && room.phase === 'exhausted' && <button className="button primary" disabled={disabled}
+            onClick={() => onQuestion('close')}>К игровому полю</button>}
+          {isHost && !['review', 'exhausted'].includes(room.phase) && <div className="actions">
             {current.media && ['preview', 'buzz'].includes(room.phase) && <>
               {!current.media.type.startsWith('image/') && <button className="button secondary" disabled={disabled}
                 onClick={() => onQuestion('playMedia')}>Запустить медиа</button>}

@@ -6,12 +6,40 @@ export async function api(path, { method = 'GET', body } = {}) {
       body: JSON.stringify(body),
     }),
   });
+  return readJson(response);
+}
+
+async function readJson(response) {
   if (response.status === 204) return null;
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error ?? 'Не удалось выполнить запрос.'), {
+  const data = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return null;
+  });
+  if (!response.ok) throw Object.assign(new Error(data?.error ?? (response.status === 413 ?
+    'Файл превышает допустимый размер.' : 'Не удалось выполнить запрос.')), {
     status: response.status,
   });
   return data;
+}
+
+export async function importQuiz(file) {
+  const response = await fetch('/api/quizzes/import', {
+    method: 'POST', headers: { 'Content-Type': 'application/vnd.quiz-game+json' }, body: file,
+  });
+  return readJson(response);
+}
+
+export async function downloadQuiz(quiz) {
+  const response = await fetch('/api/quizzes/' + encodeURIComponent(quiz.id) + '/export');
+  if (!response.ok) return readJson(response);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = quiz.title.replace(/[<>:"/\\|?*\p{Cc}]/gu, '_') + '.quiz.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function newQuestion() {
