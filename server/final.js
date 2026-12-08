@@ -20,8 +20,10 @@ function finish(room, winners, now) {
 }
 
 function points(room, actorId, delta, reason) {
-  room.members.find(member => member.id === actorId).score += delta;
+  const member = room.members.find(member => member.id === actorId);
+  member.score += delta;
   room.scoreLog.push({ questionId: room.final.question?.id ?? null, actorId, delta, reason });
+  return member.score;
 }
 
 function contestants(room) {
@@ -119,9 +121,12 @@ export function commandFinal(room, actorId, action, payload, now) {
       requireHost();
       const special = room.phase === 'finalSpecialSetup';
       const prompt = typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
+      const answer = typeof payload.answer === 'string' ? payload.answer.trim() : '';
       if (special) requireThat(prompt.length >= 5 && prompt.length <= 500, 'Введите вопрос от 5 до 500 символов.');
-      final.question = { ...(special ? { prompt } : topics(room)[final.topicIndex]), id: randomUUID() };
+      if (special) requireThat(answer.length <= 500, 'Правильный ответ должен содержать не больше 500 символов.');
+      final.question = { ...(special ? { prompt, answer } : topics(room)[final.topicIndex]), id: randomUUID() };
       final.answers = [];
+      final.result = null;
       enter(room, special ? 'finalSpecialAnswer' : 'finalAnswer', now, ANSWER_MS);
       return;
     }
@@ -141,19 +146,29 @@ export function commandFinal(room, actorId, action, payload, now) {
       requireThat(Array.isArray(correct) && correct.length <= final.eligible.length &&
         new Set(correct).size === correct.length && correct.every(id => submitted(final.answers, id)),
       'Отметьте только присланные правильные ответы.');
-      if (room.phase === 'finalSpecialJudge') {
-        for (const id of correct) points(room, id, 400, 'special-correct');
+      const special = room.phase === 'finalSpecialJudge';
+      final.result = {
+        special,
+        prompt: final.question.prompt,
+        answer: final.question.answer || null,
+        players: final.eligible.map(actorId => {
+          const accepted = correct.includes(actorId);
+          const bet = special ? null : submitted(final.bets, actorId).value;
+          const delta = special ? (accepted ? 400 : 0) : (accepted ? bet : -bet);
+          const score = delta ? points(room, actorId, delta, special ? 'special-correct' : 'final-bet') :
+            room.members.find(member => member.id === actorId).score;
+          return { actorId, bet, delta, score, accepted, text: submitted(final.answers, actorId)?.text ?? null };
+        }),
+      };
+      if (special) {
+        final.question = null;
+        final.answers = [];
         if (correct.length) {
-          final.question = null;
-          final.answers = [];
           proceed(room, correct, now);
         } else {
-          final.question = null;
-          final.answers = [];
           enter(room, 'finalSpecialSetup', now);
         }
       } else {
-        for (const bet of final.bets) points(room, bet.actorId, correct.includes(bet.actorId) ? bet.value : -bet.value, 'final-bet');
         const finalists = contestants(room).filter(member => final.eligible.includes(member.id));
         const best = Math.max(...finalists.map(member => member.score));
         finish(room, finalists.filter(member => member.score === best).map(member => member.id), now);
@@ -181,11 +196,15 @@ export function projectFinal(room, actorId) {
     vote: submitted(final.votes, actorId)?.index ?? null,
     bet: submitted(final.bets, actorId)?.value ?? null,
     answered: Boolean(submitted(final.answers, actorId)),
+    ...(['finalAnswer', 'finalSpecialAnswer'].includes(room.phase) && {
+      remainingAnswers: final.eligible.length - final.answers.length,
+    }),
     question: final.question && {
       prompt: final.question.prompt, media: final.question.media ?? null,
       ...(host && { answer: final.question.answer }),
     },
     ...(host && ['finalJudge', 'finalSpecialJudge'].includes(room.phase) && { answers: final.answers }),
+    ...(final.result && { result: final.result }),
     winners: final.winners,
   };
 }

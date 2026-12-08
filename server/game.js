@@ -328,6 +328,9 @@ export function projectRoom(room, actorId, onlineIds, now) {
       ...(isHost && { answer: question.answer, attemptId: current.attemptId }),
       responderId: current.responderId,
       ineligible: current.ineligible.includes(actorId),
+      ownLoss: current.ineligible.includes(actorId) ? room.scoreLog.findLast(entry =>
+        entry.questionId === current.questionId && entry.actorId === actorId &&
+        ['incorrect', 'timeout'].includes(entry.reason))?.delta ?? null : null,
       penaltyUntil: current.penalties.find(penalty => penalty.id === actorId)?.until ?? null,
       ...(room.phase === 'review' && {
         review: {

@@ -311,10 +311,13 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   const special = await waitFor(hostAfterChallenge, room => room.phase === 'finalSpecialSetup');
   assert.ok(special.members.every(member => member.score === 0));
   assert.equal((await command(hostAfterChallenge, 'finalOpen', {
-    stageId: special.final.stageId, prompt: 'Сколько дней в неделе?',
+    stageId: special.final.stageId, prompt: 'Сколько дней в неделе?', answer: 'Семь',
   })).ok, true);
   const written = await waitFor(one, room => room.phase === 'finalSpecialAnswer');
   assert.equal(written.final.question.prompt, 'Сколько дней в неделе?');
+  assert.equal(written.final.question.answer, undefined);
+  assert.equal(written.final.result, undefined);
+  assert.equal(written.final.remainingAnswers, 2);
   assert.ok(written.deadlineAt - written.serverNow > 28_000);
   assert.ok(written.deadlineAt - written.serverNow <= 30_000);
   for (const [peer, text] of [[one, 'Семь'], [two, 'Восемь']]) {
@@ -328,6 +331,11 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   const result = await waitFor(two, room => room.phase === 'finished');
   assert.deepEqual(result.final.winners, [first.id]);
   assert.equal(result.members.find(member => member.id === first.id).score, 400);
+  assert.equal(result.final.result.answer, 'Семь');
+  assert.deepEqual(result.final.result.players, [
+    { actorId: first.id, bet: null, delta: 400, score: 400, accepted: true, text: 'Семь' },
+    { actorId: second.id, bet: null, delta: 0, score: 0, accepted: false, text: 'Восемь' },
+  ]);
 });
 
 test('Обычный финал разрешает ничью в голосовании и считает ставку по умолчанию', () => {
@@ -363,4 +371,10 @@ test('Обычный финал разрешает ничью в голосов�
   assert.deepEqual(room.final.winners, [first.id, second.id]);
   assert.equal(room.members[1].score, 101);
   assert.equal(room.members[2].score, 101);
+  const reveal = projectRoom(room, second.id, online, 60_100).final.result;
+  assert.equal(reveal.answer, 'Один');
+  assert.deepEqual(reveal.players, [
+    { actorId: first.id, bet: 1, delta: 1, score: 101, accepted: true, text: 'Один' },
+    { actorId: second.id, bet: 1, delta: -1, score: 101, accepted: false, text: null },
+  ]);
 });

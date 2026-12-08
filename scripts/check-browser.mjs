@@ -42,6 +42,24 @@ try {
   ]);
   await picker.setFiles(await download.path());
   await one.getByText('Квиз «Вечер вопросов» загружен как отдельная копия.').waitFor();
+  const [quizItem] = await (await host.request.get(origin + '/api/quizzes')).json();
+  const quizUrl = origin + '/api/quizzes/' + quizItem.id;
+  const quiz = await (await host.request.get(quizUrl)).json();
+  const tallImage = await host.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480;
+    canvas.height = 1920;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ad1b52';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  const upload = await host.request.post(origin + '/api/media', {
+    headers: { 'Content-Type': 'image/png' }, data: Buffer.from(tallImage, 'base64'),
+  });
+  assert.equal(upload.status(), 201);
+  quiz.rounds[0].topics[0].questions[0].media = await upload.json();
+  assert.equal((await host.request.put(quizUrl, { data: quiz })).status(), 200);
   const create = host.locator('form').filter({ has: host.getByRole('heading', { name: 'Создать лобби' }) });
   await create.getByLabel('Квиз').selectOption({ label: 'Вечер вопросов' });
   await create.getByLabel('Пароль комнаты').fill('4321');
@@ -63,9 +81,18 @@ try {
     if (points === 100) {
       const question = await one.locator('.question-card h2').innerText();
       const retrying = two.getByRole('button', { name: 'Ответить', exact: true });
+      await two.getByRole('img', { name: 'Иллюстрация к вопросу' }).evaluate(image => image.decode());
+      await two.locator('.question-card h2').scrollIntoViewIfNeeded();
+      await two.getByRole('timer').waitFor();
+      assert.equal(await two.locator('.question-card').evaluate(card =>
+        ['h2', '[role="timer"]', '.button.buzz', 'img'].every(selector => {
+          const box = card.querySelector(selector).getBoundingClientRect();
+          return box.top >= 0 && box.bottom <= innerHeight;
+        })), true);
       await retrying.click();
       await host.getByRole('button', { name: 'Неверно', exact: true }).click();
-      await two.getByText('Вы пропустили вопрос или уже отвечали.').waitFor();
+      await two.getByText('Ваша попытка на этот вопрос использована.').waitFor();
+      await two.locator('.attempt-loss').getByText('−100 баллов.').waitFor();
       assert.equal(await retrying.isDisabled(), true);
       assert.equal(await one.locator('.question-card h2').innerText(), question);
       await one.locator('.answer-signal').getByText('Можно отвечать', { exact: true }).waitFor();
@@ -82,20 +109,27 @@ try {
   }
   await host.getByRole('button', { name: 'Завершить раунды' }).click();
   await host.getByRole('button', { name: 'Начать финал' }).click();
+  await one.locator('[aria-current="step"]').getByText('Голосование').waitFor();
   await one.getByRole('button', { name: 'География' }).click();
   await two.getByRole('button', { name: 'Литература' }).click();
   await host.getByRole('button', { name: 'География' }).click();
+  await one.locator('[aria-current="step"]').getByText('Ставка').waitFor();
   await one.getByLabel('Ставка от 1 до 100').fill('100');
   await one.getByRole('button', { name: 'Подтвердить ставку' }).click();
   await two.getByLabel('Ставка от 1 до 100').fill('1');
   await two.getByRole('button', { name: 'Подтвердить ставку' }).click();
   await host.getByRole('button', { name: 'Показать вопрос' }).click();
   await one.getByLabel('Твой ответ').waitFor();
+  await one.locator('[aria-current="step"]').getByText('Письменный ответ').waitFor();
+  await one.getByText('Ответы ещё не отправили: 2.').waitFor();
   const finalSeconds = Number.parseInt(await one.getByLabel('Оставшееся время').innerText(), 10);
   assert.ok(finalSeconds >= 28 && finalSeconds <= 30);
   assert.equal(await one.getByText('Рейкьявик', { exact: true }).count(), 0);
   await one.getByLabel('Твой ответ').fill('Рейкьявик');
   await one.getByRole('button', { name: 'Отправить ответ' }).click();
+  await one.getByText('Ответ принят.', { exact: true }).waitFor();
+  await two.getByText('Ответы ещё не отправили: 1.').waitFor();
+  assert.equal(await two.getByText('Рейкьявик', { exact: true }).count(), 0);
   await two.getByLabel('Твой ответ').fill('Лондон');
   await two.getByRole('button', { name: 'Отправить ответ' }).click();
   await host.getByRole('checkbox', { name: 'Игрок Анна: Рейкьявик' }).check();
@@ -104,7 +138,13 @@ try {
     await page.getByRole('heading', { name: 'Победитель', exact: true }).waitFor();
     await page.getByText('Итоговые баллы всех игроков — на табло.').waitFor();
     assert.match(await page.getByRole('heading', { name: 'Победитель' }).locator('..').innerText(), /Игрок Анна.*200/u);
+    const results = page.locator('.final-result');
+    await results.locator('.host-answer').getByText('Рейкьявик', { exact: true }).waitFor();
+    assert.match(await results.getByRole('listitem').filter({ hasText: 'Игрок Анна' }).innerText(), /\+100 баллов.*Рейкьявик.*Ставка 100.*Итого 200/su);
+    assert.match(await results.getByRole('listitem').filter({ hasText: 'Игрок Борис' }).innerText(), /−1 балл.*Лондон.*Ставка 1.*Итого 99/su);
   }
+  await two.reload();
+  await two.locator('.final-result').getByText('Лондон', { exact: true }).waitFor();
   await mobile.setOffline(true);
   await two.reload();
   await two.getByRole('heading', { name: 'Нет подключения к квизу' }).waitFor();

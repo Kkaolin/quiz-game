@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import Final from './Final.jsx';
+import Final, { FinalResult } from './Final.jsx';
 import { QuestionMedia } from './Media.jsx';
 import { api } from './api.js';
 
@@ -217,7 +217,7 @@ export default function Room({ code, user, leave }) {
           current?.review?.pendingCount ? 'Оспаривание' : (phaseLabel[room.phase] ??
             (room.phase === 'finished' ? 'Партия завершена' : 'Финал'))} · Комната {code}
           {room.phase !== 'lobby' && ` · Раунд ${room.roundIndex + 1} из ${room.roundCount}`}</p></div>
-      {!previewing && remaining !== null && <div className="timer" aria-label="Оставшееся время">
+      {!current && !room.final && remaining !== null && <div className="timer" aria-label="Оставшееся время">
         {secondsLeft} <span>с</span></div>}
     </div>
     {!online && <p className="notice" role="status">Связь потеряна. Восстанавливаем подключение…</p>}
@@ -225,7 +225,7 @@ export default function Room({ code, user, leave }) {
     {error && <p className="error" role="alert">{error}</p>}
     <div className="room-layout">
       <div className="room-main">
-        {room.lastOutcome && <p className="event" role="status">{outcomeText(room.lastOutcome)}</p>}
+        {room.lastOutcome && current?.ownLoss == null && <p className="event" role="status">{outcomeText(room.lastOutcome)}</p>}
         {room.phase === 'lobby' && <section className="card invite">
           <h2>Пригласить игроков</h2>
           <p>Передайте ссылку и пароль участникам. Для старта нужны ведущий и минимум два игрока.</p>
@@ -260,29 +260,36 @@ export default function Room({ code, user, leave }) {
         {current && <section className="question-card">
           <span className="value-tag">{current.value} баллов</span>
           <h2>{current.prompt}</h2>
-          {(previewing || room.phase === 'buzz') && <div className="answer-signal" data-open={answersOpen}>
-            <div className="answer-signal-label">
-              <span role="status">{room.paused ? 'Отсчёт на паузе' : answersOpen ? 'Можно отвечать' :
-                previewing && secondsLeft > 0 ? 'До начала ответов' :
-                  previewing ? 'Ответы открываются…' : 'Приём ответов закрывается…'}</span>
-              {previewing && secondsLeft > 0 && <span role="timer">{secondsLeft} с</span>}
-            </div>
-            <div className="answer-signal-bar" aria-hidden="true" />
-          </div>}
+          <div className="question-response">
+            {(previewing || room.phase === 'buzz') && <div className="answer-signal" data-open={answersOpen}>
+              <div className="answer-signal-label">
+                <span role="status">{room.paused ? 'Отсчёт на паузе' : answersOpen ? 'Можно отвечать' :
+                  previewing && secondsLeft > 0 ? 'До начала ответов' :
+                    previewing ? 'Ответы открываются…' : 'Приём ответов закрывается…'}</span>
+                <span role="timer" aria-label="Оставшееся время">{secondsLeft} с</span>
+              </div>
+              <div className="answer-signal-bar" aria-hidden="true" />
+            </div>}
+            {room.phase === 'oral' && <div className="answer-signal-label">
+              <span>{actor?.id === user.id ? 'Ваш ход. Ответьте устно ведущему.' : `Отвечает ${actor?.name ?? 'игрок'}.`}</span>
+              <span role="timer" aria-label="Оставшееся время">{secondsLeft} с</span>
+            </div>}
+            {current.ownLoss != null && <p className="attempt-loss" role="status">
+              <strong>−{Math.abs(current.ownLoss)} баллов.</strong> Ваша попытка на этот вопрос использована.
+            </p>}
+            {!isHost && ['preview', 'buzz'].includes(room.phase) && <>
+              {current.ineligible && current.ownLoss == null && <p className="muted">Вы пропустили вопрос или уже отвечали.</p>}
+              <div className="actions">
+                <button className="button buzz" disabled={!canTry} onClick={() => onQuestion('buzz')}>
+                  {(current.penaltyUntil ?? 0) > now ? 'Фальстарт' : 'Ответить'}</button>
+                <button className="button secondary" disabled={disabled || current.ineligible}
+                  onClick={() => onQuestion('pass')}>Пас</button>
+              </div>
+            </>}
+          </div>
           {current.media && <QuestionMedia key={current.id} media={current.media} roomCode={code}
             startAt={current.mediaStartedAt} elapsed={Math.max(0, (now - current.mediaStartedAt) / 1000)} />}
           {isHost && <div className="host-answer"><span>Правильный ответ</span><strong>{current.answer}</strong></div>}
-          {room.phase === 'oral' && <p className="oral-status">{actor?.id === user.id ?
-            'Ваш ход. Ответьте устно ведущему.' : `Отвечает ${actor?.name ?? 'игрок'}.`}</p>}
-          {!isHost && ['preview', 'buzz'].includes(room.phase) && <>
-            {current.ineligible && <p className="muted">Вы пропустили вопрос или уже отвечали.</p>}
-            <div className="actions">
-              <button className="button buzz" disabled={!canTry} onClick={() => onQuestion('buzz')}>
-                {(current.penaltyUntil ?? 0) > now ? 'Фальстарт' : 'Ответить'}</button>
-              <button className="button secondary" disabled={disabled || current.ineligible}
-                onClick={() => onQuestion('pass')}>Пас</button>
-            </div>
-          </>}
           {room.phase === 'review' && <Review room={room} user={user} disabled={disabled} onQuestion={onQuestion} />}
           {room.phase === 'exhausted' && <p className="muted">У игроков больше нет попыток на этот вопрос.</p>}
           {isHost && room.phase === 'exhausted' && <button className="button primary" disabled={disabled}
@@ -302,8 +309,11 @@ export default function Room({ code, user, leave }) {
             <button className="button ghost" disabled={disabled} onClick={() => onQuestion('skip')}>Пропустить вопрос</button>
           </div>}
         </section>}
-        {room.final && room.phase !== 'interrupted' &&
-          <Final key={room.final.stageId} room={room} user={user} disabled={disabled} command={command} />}
+        {room.final && room.phase !== 'interrupted' && <>
+          <Final key={room.final.stageId} room={room} user={user} disabled={disabled} command={command}
+            seconds={remaining === null ? null : secondsLeft} />
+          {room.final.result && <FinalResult result={room.final.result} members={room.members} />}
+        </>}
         {['roundsComplete', 'interrupted'].includes(room.phase) && <section className="card">
           <h2>{phaseLabel[room.phase]}</h2>
           {room.phase === 'interrupted' && <p>Сервер был перезапущен. Для новой партии создайте комнату.</p>}
