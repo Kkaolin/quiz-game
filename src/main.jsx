@@ -27,10 +27,12 @@ function Auth({ signIn, code }) {
   }
   return <div className="welcome">
     <section className="welcome-copy">
-      <h1>Квиз-игра<br /><em>для друзей</em></h1>
+      <h1 className="visually-hidden">Quizorix</h1>
+      <div className="welcome-art">
+        <img src="/quizorix.png" alt="Quizorix · Побеждает умнейший" fetchPriority="high" width="1536" height="1024" />
+      </div>
       <p>{code ? `Вас пригласили в комнату ${code}. Войдите или создайте аккаунт, чтобы присоединиться.` :
         'Соберите друзей, выберите ведущего и сыграйте в квиз со своими вопросами.'}</p>
-      <div className="hero-tiles" aria-hidden="true"><span>100</span><span>200</span><span>?</span></div>
     </section>
     <form className="card auth" onSubmit={submit}>
       <h2>{register ? 'Создать аккаунт' : 'Войти в аккаунт'}</h2>
@@ -226,7 +228,10 @@ function App() {
 
   return <>
     <header className="top"><div className="top-inner">
-      <button className="brand" onClick={leave}><span className="brand-mark" aria-hidden="true">?</span>Квиз-игра</button>
+      <button className="brand" onClick={leave}>
+        <span className="brand-mark" aria-hidden="true" />
+        <span>QUIZORI<span className="brand-accent">X</span></span>
+      </button>
       {user && <div className="account"><span>{user.name}</span><button className="button ghost" onClick={logout}>Выйти</button></div>}
     </div></header>
     <main>
