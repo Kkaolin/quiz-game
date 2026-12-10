@@ -244,7 +244,7 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
         for (const waiting of current.challenges) {
           if (waiting.status === 'pending') waiting.status = 'canceled';
         }
-        room.lastOutcome = score(room, current.responderId, -2 * current.value, 'challenge-accepted');
+        room.lastOutcome = score(room, current.responderId, -current.value, 'challenge-accepted');
       } else {
         challenge.status = 'rejected';
         room.lastOutcome = score(room, challenge.actorId, -current.value, 'challenge-rejected');

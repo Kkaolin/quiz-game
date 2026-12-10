@@ -28,9 +28,10 @@ function Players({ room, user, command, disabled }) {
     ['board', 'preview', 'buzz', 'oral', 'review', 'exhausted'].includes(room.phase);
   const people = [...room.members].sort((a, b) => room.phase === 'lobby' ? 0 :
     Number(a.id === room.hostId) - Number(b.id === room.hostId) || b.score - a.score);
-  return <aside className="card players">
+  const connected = people.filter(member => member.online).length;
+  return <aside className="card players" id={room.phase === 'lobby' ? 'lobby-players' : undefined}>
     <div className="section-title"><h2>{room.phase === 'lobby' ? 'Участники' : 'Табло'}</h2>
-      {room.phase === 'lobby' && <span className="muted">{people.length} / 10</span>}</div>
+      {room.phase === 'lobby' && <span className="muted">{connected} в сети · {people.length} / 10</span>}</div>
     <ul className="player-list">{people.map(member => <li key={member.id}>
       <div className="player-main">
         <div className={member.online ? 'avatar online' : 'avatar'} title={member.online ? 'В сети' : 'Не в сети'}>
@@ -38,7 +39,7 @@ function Players({ room, user, command, disabled }) {
         </div>
         <div className="player-name"><strong>{member.name}</strong> {member.id === user.id && <span>(вы)</span>}
           <small>{[member.id === room.hostId ? 'Ведущий' : 'Игрок',
-            member.id === room.ownerId && 'админ лобби', !member.online && 'не в сети',
+            member.id === room.ownerId && 'админ лобби', member.online ? 'в сети' : 'не в сети',
             member.challengeMuted && 'споры запрещены'].filter(Boolean).join(' · ')}</small>
         </div>
         {room.phase !== 'lobby' && member.id !== room.hostId && <strong className="score">{member.score}</strong>}
@@ -47,7 +48,9 @@ function Players({ room, user, command, disabled }) {
         {member.id !== room.hostId && <button className="button ghost" disabled={disabled}
           onClick={() => command('assignHost', { memberId: member.id })}>Назначить ведущим</button>}
         {member.id !== room.ownerId && <button className="button ghost" disabled={disabled}
-          onClick={() => command('kick', { memberId: member.id })}>Исключить</button>}
+          onClick={() => {
+            if (window.confirm(`Исключить игрока «${member.name}» из этой комнаты?`)) command('kick', { memberId: member.id });
+          }}>Исключить</button>}
       </div>}
       {canModerate && member.id !== room.hostId && <div className="player-actions">
         {renaming === member.id ? <form onSubmit={event => {
@@ -117,7 +120,7 @@ export default function Room({ code, user, leave }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now);
-  const [copied, setCopied] = useState(false);
+  const [inviteNotice, setInviteNotice] = useState('');
   const [passwordChanged, setPasswordChanged] = useState(false);
   useEffect(() => {
     const client = io({ auth: { code } });
@@ -161,21 +164,31 @@ export default function Room({ code, user, leave }) {
     }
   }
 
-  async function copyInvite() {
+  const inviteUrl = location.origin + '/room/' + code;
+  async function copyInvite(value, label, inputId) {
     try {
-      await navigator.clipboard.writeText(location.origin + '/room/' + code);
-      setCopied(true);
+      await navigator.clipboard.writeText(value);
+      setInviteNotice(label);
     } catch {
-      const field = document.querySelector('#invite-url');
+      const field = document.getElementById(inputId);
       field?.focus();
       field?.select();
+      setInviteNotice('Текст выделен. Скопируйте его вручную.');
+    }
+  }
+
+  async function shareInvite() {
+    try {
+      await navigator.share({ title: 'Приглашение в Quizorix', text: `Комната ${code}`, url: inviteUrl });
+    } catch (problem) {
+      if (problem.name !== 'AbortError') setInviteNotice('Поделиться не удалось. Можно скопировать ссылку.');
     }
   }
 
   async function changePassword(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    const password = new FormData(form).get('roomPassword');
+    const password = new FormData(form).get('changeAccessCode');
     setPending(true);
     setPasswordChanged(false);
     setError('');
@@ -203,7 +216,11 @@ export default function Room({ code, user, leave }) {
   const remaining = room.paused ? room.remainingMs : room.deadlineAt === null ? null : room.deadlineAt - now;
   const actor = room.members.find(member => member.id === current?.responderId);
   const noQuestions = room.board.every(topic => topic.questions.every(question => question.used));
-  const playersReady = room.members.length >= 3 && room.members.some(member => member.id === room.hostId && member.online);
+  const missingPlayers = Math.max(0, 3 - room.members.length);
+  const hostOnline = room.members.some(member => member.id === room.hostId && member.online);
+  const startReason = !online ? 'Восстанавливаем соединение.' : pending ? 'Выполняем действие…' :
+    missingPlayers === 2 ? 'Ожидание ещё двух игроков.' : missingPlayers === 1 ? 'Ожидание ещё одного игрока.' :
+      !hostOnline ? 'Ожидание подключения ведущего.' : '';
   const previewing = room.phase === 'preview';
   const secondsLeft = Math.ceil(Math.max(0, remaining ?? 0) / 1000);
   const answersOpen = room.phase === 'buzz' && online && !room.paused && secondsLeft > 0;
@@ -223,25 +240,47 @@ export default function Room({ code, user, leave }) {
     {!online && <p className="notice" role="status">Связь потеряна. Восстанавливаем подключение…</p>}
     {room.paused && <p className="notice" role="status">Пауза до возвращения ведущего.</p>}
     {error && <p className="error" role="alert">{error}</p>}
-    <div className="room-layout">
+    <div className={room.phase === 'lobby' ? 'room-layout lobby-layout' : 'room-layout'}>
       <div className="room-main">
         {room.lastOutcome && current?.ownLoss == null && <p className="event" role="status">{outcomeText(room.lastOutcome)}</p>}
         {room.phase === 'lobby' && <section className="card invite">
-          <h2>Пригласить игроков</h2>
-          <p>Передайте ссылку и пароль участникам. Для старта нужны ведущий и минимум два игрока.</p>
-          <label>Ссылка на комнату<input id="invite-url" readOnly value={location.origin + '/room/' + code}
+          <div className="section-title"><h2>Пригласить игроков</h2>
+            <a className="lobby-players-link" href="#lobby-players">
+              Участники · {room.members.filter(member => member.online).length} в сети
+            </a>
+          </div>
+          <p>Передайте участникам код или ссылку и пароль комнаты.</p>
+          <div className="invite-code-row">
+            <label>Код комнаты<input id="invite-code" readOnly value={code}
+              onFocus={event => event.target.select()} /></label>
+            <button className="button secondary" onClick={() => copyInvite(code, 'Код скопирован.', 'invite-code')}>
+              Скопировать код
+            </button>
+          </div>
+          <label>Ссылка на комнату<input id="invite-url" readOnly value={inviteUrl}
             onFocus={event => event.target.select()} /></label>
           <div className="actions">
-            <button className="button secondary" onClick={copyInvite}>{copied ? 'Ссылка скопирована' : 'Скопировать ссылку'}</button>
-            {isOwner && <button className="button primary" disabled={disabled || !playersReady}
-              onClick={() => command('start')}>Начать партию</button>}
+            <button className="button secondary" onClick={() => copyInvite(inviteUrl, 'Ссылка скопирована.', 'invite-url')}>
+              Скопировать ссылку
+            </button>
+            {typeof navigator.share === 'function' && <button className="button ghost" onClick={shareInvite}>Поделиться</button>}
           </div>
-          {isOwner && <form className="row room-password" onSubmit={changePassword}>
-            <label>Новый пароль лобби<input name="roomPassword" type="password" minLength={4} maxLength={20}
-              autoComplete="new-password" required /></label>
-            <button className="button ghost" disabled={disabled}>Сменить пароль</button>
-            {passwordChanged && <p role="status">Пароль лобби изменён.</p>}
-          </form>}
+          {inviteNotice && <p className="inline-notice" role="status">{inviteNotice}</p>}
+          {isOwner && <div className="lobby-start">
+            <button className="button primary" disabled={Boolean(startReason)}
+              aria-describedby={startReason ? 'start-reason' : undefined}
+              onClick={() => command('start')}>Начать партию</button>
+            {startReason && <p id="start-reason" role="status">{startReason}</p>}
+          </div>}
+          {isOwner && <details className="room-password">
+            <summary>Сменить пароль лобби</summary>
+            <form className="row" autoComplete="off" onSubmit={changePassword}>
+              <label>Новый пароль лобби<input id="change-room-access" name="changeAccessCode" type="password"
+                minLength={4} maxLength={20} autoComplete="new-password" required /></label>
+              <button className="button ghost" disabled={disabled}>Сохранить пароль</button>
+            </form>
+            {passwordChanged && <p className="inline-notice" role="status">Пароль лобби изменён.</p>}
+          </details>}
         </section>}
         {room.phase === 'board' && <section className="card board">
           <h2>{isHost ? 'Выберите вопрос' : 'Игровое поле'}</h2>

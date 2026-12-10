@@ -131,7 +131,7 @@ test('Споры рассматриваются по очереди, а отме
   run(host, 'resolveChallenge', { challengeId: second.id, accepted: true });
   assert.throws(() => run(host, 'resolveChallenge', { challengeId: second.id, accepted: true }), /уже решён/u);
   assert.throws(() => run(three, 'challenge'), /уже признан неверным/u);
-  assert.deepEqual(room.members.map(member => member.score), [0, -200, -200, 0, 0]);
+  assert.deepEqual(room.members.map(member => member.score), [0, 0, -200, 0, 0]);
   assert.deepEqual(room.current.challenges.map(challenge => challenge.status), ['rejected', 'accepted', 'canceled']);
   assert.equal(projectRoom(room, three.id, online, now).current.review.ownStatus, 'canceled');
   run(host, 'close');
@@ -302,7 +302,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   assert.equal((await command(hostAfterChallenge, 'resolveChallenge', disputeDecision, decisionId)).ok, true);
   assert.equal((await command(hostAfterChallenge, 'resolveChallenge', disputeDecision, decisionId)).ok, true);
   const settled = await waitFor(two, room => room.current?.review?.overturned);
-  assert.equal(settled.members.find(member => member.id === oral.current.responderId).score, -200);
+  assert.equal(settled.members.find(member => member.id === oral.current.responderId).score, 0);
   assert.equal((await command(hostAfterChallenge, 'close', { questionId })).ok, true);
   await waitFor(two, room => room.phase === 'board' && room.board[0].questions[0].used);
   assert.equal((await command(hostAfterChallenge, 'nextRound')).ok, true);

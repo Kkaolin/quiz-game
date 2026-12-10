@@ -46,14 +46,20 @@ export default function Editor({ initial, save, cancel }) {
             onChange={event => update(next => { next.rounds[ri].multiplier = event.target.valueAsNumber || ''; })} />
         </label>
         {quiz.rounds.length > 1 && <button className="button ghost" type="button"
-          onClick={() => update(next => next.rounds.splice(ri, 1))}>Удалить раунд</button>}
+          onClick={() => {
+            if (window.confirm('Удалить раунд вместе со всеми его темами и вопросами?')) {
+              update(next => next.rounds.splice(ri, 1));
+            }
+          }}>Удалить раунд</button>}
       </div>
       {round.topics.map((topic, ti) => <div className="topic-editor" key={ti}>
         <div className="row">
           <label>Тема {ti + 1}<input required minLength={3} maxLength={50} value={topic.name}
             onChange={event => update(next => { next.rounds[ri].topics[ti].name = event.target.value; })} /></label>
           {round.topics.length > 1 && <button className="button ghost" type="button"
-            onClick={() => update(next => next.rounds[ri].topics.splice(ti, 1))}>Удалить тему</button>}
+            onClick={() => {
+              if (window.confirm('Удалить тему вместе с её вопросами?')) update(next => next.rounds[ri].topics.splice(ti, 1));
+            }}>Удалить тему</button>}
         </div>
         {topic.questions.map((question, qi) => <div className="question-editor" key={qi}>
           <label>Вопрос {qi + 1}<textarea required minLength={5} maxLength={500} value={question.prompt}

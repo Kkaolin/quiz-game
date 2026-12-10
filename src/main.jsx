@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { api, demoQuiz, downloadQuiz, importQuiz } from './api.js';
 import Editor from './Editor.jsx';
 import Room from './Room.jsx';
+import Icon from './Icon.jsx';
 import './styles.css';
 
 const formBody = event => Object.fromEntries(new FormData(event.currentTarget));
@@ -12,9 +13,28 @@ function Auth({ signIn, code }) {
   const [register, setRegister] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [visible, setVisible] = useState(false);
+  const [invalid, setInvalid] = useState('');
+  const submitting = useRef(false);
   async function submit(event) {
     event.preventDefault();
+    if (submitting.current) return;
     const body = formBody(event);
+    const form = event.currentTarget;
+    const fields = [
+      ...(register ? [['name', body.name.trim().length >= 2 && body.name.trim().length <= 20, 'Введите имя от 2 до 20 символов.']] : []),
+      ['login', /^[\p{L}\p{N}_.-]{3,32}$/u.test(body.login.trim()), 'Введите логин от 3 до 32 символов. Можно использовать буквы, цифры и знаки . _ -.'],
+      ['password', body.password.length >= 8 && body.password.length <= 64, 'Введите пароль от 8 до 64 символов.'],
+    ];
+    const field = fields.find(([, valid]) => !valid);
+    if (field) {
+      setInvalid(field[0]);
+      setError(field[2]);
+      form.elements.namedItem(field[0]).focus();
+      return;
+    }
+    submitting.current = true;
+    setInvalid('');
     setError('');
     setBusy(true);
     try {
@@ -22,6 +42,7 @@ function Auth({ signIn, code }) {
     } catch (problem) {
       setError(problem.message);
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -34,16 +55,32 @@ function Auth({ signIn, code }) {
       <p>{code ? `Вас пригласили в комнату ${code}. Войдите или создайте аккаунт, чтобы присоединиться.` :
         'Соберите друзей, выберите ведущего и сыграйте в квиз со своими вопросами.'}</p>
     </section>
-    <form className="card auth" onSubmit={submit}>
+    <form className="card auth" noValidate onSubmit={submit} aria-busy={busy}>
       <h2>{register ? 'Создать аккаунт' : 'Войти в аккаунт'}</h2>
-      {register && <label>Имя<input name="name" required minLength={2} maxLength={20} autoComplete="nickname" /></label>}
-      <label>Логин<input name="login" required minLength={3} maxLength={32} autoComplete="username" /></label>
-      <label>Пароль<input name="password" type="password" required minLength={8} maxLength={64}
-        autoComplete={register ? 'new-password' : 'current-password'} /></label>
-      {error && <p className="error" role="alert">{error}</p>}
-      <button className="button primary wide" disabled={busy}>{register ? 'Зарегистрироваться' : 'Войти'}</button>
+      {register && <label htmlFor="account-name">Имя<input id="account-name" name="name" required maxLength={20}
+        aria-invalid={invalid === 'name'} aria-describedby={invalid === 'name' ? 'auth-error' : undefined}
+        autoComplete="nickname" /></label>}
+      <label htmlFor="account-login">Логин<input id="account-login" name="login" required maxLength={32}
+        aria-invalid={invalid === 'login'} aria-describedby={invalid === 'login' ? 'auth-error' : undefined}
+        autoComplete="username" autoCapitalize="none" spellCheck={false} /></label>
+      <div className="password-field">
+        <label htmlFor="account-password">Пароль<input id="account-password" name="password"
+          type={visible ? 'text' : 'password'} required maxLength={64}
+          aria-invalid={invalid === 'password'} aria-describedby={invalid === 'password' ? 'auth-error' : undefined}
+          autoComplete={register ? 'new-password' : 'current-password'} /></label>
+        <button className="password-toggle" type="button" aria-controls="account-password"
+          aria-label={visible ? 'Скрыть пароль' : 'Показать пароль'} onClick={() => setVisible(!visible)}>
+          <Icon name={visible ? 'eyeOff' : 'eye'} />
+        </button>
+      </div>
+      {error && <p className="error" id="auth-error" role="alert">{error}</p>}
+      <button className="button primary wide" disabled={busy}>
+        {busy ? register ? 'Создаём аккаунт…' : 'Входим…' : register ? 'Зарегистрироваться' : 'Войти'}
+      </button>
       <button className="text-button" type="button" disabled={busy} onClick={() => {
         setRegister(!register);
+        setVisible(false);
+        setInvalid('');
         setError('');
       }}>{register ? 'У меня уже есть аккаунт' : 'Создать аккаунт'}</button>
     </form>
@@ -51,12 +88,14 @@ function Auth({ signIn, code }) {
 }
 
 function Dashboard({ user, code, enter, clearCode }) {
+  const [section, setSection] = useState('create');
   const [quizzes, setQuizzes] = useState([]);
   const [mode, setMode] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const running = useRef(false);
   const quizFile = useRef(null);
   useEffect(() => {
     let active = true;
@@ -71,6 +110,8 @@ function Dashboard({ user, code, enter, clearCode }) {
   }
 
   async function run(task) {
+    if (running.current) return;
+    running.current = true;
     setError('');
     setNotice('');
     setBusy(true);
@@ -79,6 +120,7 @@ function Dashboard({ user, code, enter, clearCode }) {
     } catch (problem) {
       setError(problem.message);
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -97,10 +139,10 @@ function Dashboard({ user, code, enter, clearCode }) {
   function join(event) {
     event.preventDefault();
     const body = formBody(event);
-    const requested = body.code.trim().toUpperCase();
+    const requested = (code || body.roomCode).trim().toUpperCase();
     void run(async () => {
       const { code: joined } = await api('/rooms/' + encodeURIComponent(requested) + '/join', {
-        method: 'POST', body: { password: body.password },
+        method: 'POST', body: { password: body.joinAccessCode },
       });
       enter(joined);
     });
@@ -110,7 +152,9 @@ function Dashboard({ user, code, enter, clearCode }) {
     event.preventDefault();
     const body = formBody(event);
     void run(async () => {
-      const { code: created } = await api('/rooms', { method: 'POST', body });
+      const { code: created } = await api('/rooms', {
+        method: 'POST', body: { quizId: body.quizId, password: body.createAccessCode },
+      });
       enter(created);
     });
   }
@@ -120,6 +164,7 @@ function Dashboard({ user, code, enter, clearCode }) {
     const saved = await api(path, { method: quiz.id ? 'PUT' : 'POST', body: quiz });
     remember(saved);
     setMode(null);
+    setNotice('Квиз сохранён.');
   }
 
   return <>
@@ -129,33 +174,47 @@ function Dashboard({ user, code, enter, clearCode }) {
     </div>
     {error && <p className="error" role="alert">{error}</p>}
     {notice && <p className="notice" role="status">{notice}</p>}
+    {!code && <nav className="menu-sections" aria-label="Разделы главного меню">
+      {[['create', 'Создать игру'], ['join', 'Присоединиться к игре'], ['quizzes', 'Мои квизы']].map(([key, title]) =>
+        <button key={key} type="button" className="menu-section" aria-pressed={section === key}
+          onClick={() => { setSection(key); setError(''); setNotice(''); }}>
+          <Icon name={key} /><span>{title}</span>
+        </button>)}
+    </nav>}
     <div className="dashboard">
-      {!code && <form className="card" onSubmit={createRoom}>
+      {!code && section === 'create' && <form className="card" autoComplete="off" onSubmit={createRoom}>
         <h2>Создать лобби</h2>
         <p>Выберите квиз и придумайте пароль для участников.</p>
         <label>Квиз<select name="quizId" required defaultValue="">
           <option value="" disabled>{loading ? 'Загрузка…' : 'Выберите квиз'}</option>
           {quizzes.map(quiz => <option key={quiz.id} value={quiz.id}>{quiz.title}</option>)}
         </select></label>
-        <label>Пароль комнаты<input name="password" type="password" required minLength={4} maxLength={20}
+        <label>Пароль комнаты<input id="new-room-access" name="createAccessCode" type="password" required minLength={4} maxLength={20}
           autoComplete="new-password" /></label>
-        <button className="button primary" disabled={busy || !quizzes.length}>Создать лобби</button>
+        {!loading && !quizzes.length && <p>Чтобы создать игру, добавьте квиз.</p>}
+        {!loading && !quizzes.length && <button type="button" className="text-button"
+          onClick={() => setSection('quizzes')}>Перейти в «Мои квизы»</button>}
+        <button className="button primary" disabled={busy || !quizzes.length}>{busy ? 'Создаём…' : 'Создать лобби'}</button>
       </form>}
-      <form className="card" onSubmit={join}>
+      {(code || section === 'join') && <form className="card" autoComplete="off" onSubmit={join}>
         <h2>Присоединиться</h2>
         {!code && <p>Введите код комнаты и пароль.</p>}
-        <label>Код комнаты<input key={code} name="code" className="room-code" defaultValue={code} required
-          minLength={6} maxLength={6} autoComplete="off" autoCapitalize="characters" /></label>
-        <label>Пароль комнаты<input name="password" type="password" required minLength={4} maxLength={20}
-          autoComplete="off" /></label>
-        <button className="button secondary" disabled={busy}>Войти в лобби</button>
-      </form>
+        {!code && <label>Код комнаты<input id="join-room-code" name="roomCode" className="room-code" required
+          pattern="[A-HJ-NP-Za-hj-np-z2-9]{6}" maxLength={6} title="Шесть букв или цифр из приглашения"
+          autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} /></label>}
+        <label>Пароль комнаты<input id="join-room-access" name="joinAccessCode" type="password" required minLength={4} maxLength={20}
+          autoComplete="new-password" /></label>
+        <button className="button primary" disabled={busy}>{busy ? 'Подключаемся…' : 'Войти в лобби'}</button>
+      </form>}
     </div>
-    {!code && <section className="card library">
+    {!code && <div id="menu-quizzes" hidden={section !== 'quizzes'}><section className="card library">
       <div className="section-title"><h2>Мои квизы</h2>
         <div className="actions">
           <button className="button secondary" disabled={busy}
-            onClick={() => void run(async () => remember(await api('/quizzes', { method: 'POST', body: demoQuiz })))}>
+            onClick={() => void run(async () => {
+              remember(await api('/quizzes', { method: 'POST', body: demoQuiz }));
+              setNotice('Демо-квиз добавлен.');
+            })}>
             Добавить демо-квиз</button>
           <input ref={quizFile} type="file" accept=".json,application/json,application/vnd.quiz-game+json"
             aria-label="Файл квиза" hidden onChange={loadQuizFile} />
@@ -174,8 +233,9 @@ function Dashboard({ user, code, enter, clearCode }) {
           })}>Редактировать</button>
         </div>
       </li>)}</ul>}
-    </section>}
-    {!code && mode && <Editor key={mode.quiz?.id ?? 'new'} initial={mode.quiz} save={save} cancel={() => setMode(null)} />}
+    </section>
+    {mode && <Editor key={mode.quiz?.id ?? 'new'} initial={mode.quiz} save={save} cancel={() => setMode(null)} />}
+    </div>}
   </>;
 }
 
