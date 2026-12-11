@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id uuid NOT NULL REFERENCES users(id),
   expires_at timestamptz NOT NULL
 );
+CREATE INDEX IF NOT EXISTS sessions_expires_at_idx ON sessions(expires_at);
 CREATE TABLE IF NOT EXISTS quizzes (
   id uuid PRIMARY KEY,
   user_id uuid NOT NULL REFERENCES users(id),

@@ -91,6 +91,31 @@ jobs:
             --cacert "$RUNNER_TEMP/quiz-root.crt" https://localhost/manifest.webmanifest > /dev/null
           curl --fail --silent --show-error --max-time 5 --cacert "$RUNNER_TEMP/quiz-root.crt" \
             'https://localhost/socket.io/?EIO=4&transport=polling' | grep -q '"sid"'
+      - name: Check PostgreSQL persistence after replacing the app container
+        shell: bash
+        run: |
+          api() { curl --fail --silent --show-error --max-time 10 --cacert "$RUNNER_TEMP/quiz-root.crt" "$@"; }
+          cookie="$RUNNER_TEMP/quiz.cookies"
+          api --cookie-jar "$cookie" --json '{"name":"CI Audit","login":"ci-audit","password":"ci-test-password"}' \
+            https://localhost/api/auth/register > /dev/null
+          png=public/icons/quizorix-emblem-192.png
+          media=$(api --cookie "$cookie" -H 'Content-Type: image/png' --data-binary "@$png" https://localhost/api/media)
+          quiz=$(MEDIA="$media" node --input-type=module -e '
+            import { demoQuiz } from "./src/api.js";
+            demoQuiz.rounds[0].topics[0].questions[0].media = JSON.parse(process.env.MEDIA);
+            console.log(JSON.stringify(demoQuiz));
+          ')
+          quiz_id=$(api --cookie "$cookie" --json "$quiz" https://localhost/api/quizzes | jq -er .id)
+          code=$(api --cookie "$cookie" --json "{\"quizId\":\"$quiz_id\",\"password\":\"1234\"}" \
+            https://localhost/api/rooms | jq -er .code)
+          docker compose up --no-deps --force-recreate --no-build --wait --wait-timeout 120 app
+          api --retry 10 --retry-all-errors --retry-delay 1 https://localhost/api/health | jq -e .ok
+          api --cookie "$cookie" https://localhost/api/me | jq -e '.name == "CI Audit"'
+          api --cookie "$cookie" "https://localhost/api/rooms/$code" | jq -e '.phase == "lobby"'
+          api --cookie "$cookie" "https://localhost/api/quizzes/$quiz_id" | jq -e --arg id "$quiz_id" '.id == $id'
+          media_id=$(jq -er .id <<< "$media")
+          api --cookie "$cookie" "https://localhost/api/media/$media_id" -o "$RUNNER_TEMP/quiz-media.png"
+          cmp "$png" "$RUNNER_TEMP/quiz-media.png"
       - if: always()
         run: docker logs quiz
       - if: always()

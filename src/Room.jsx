@@ -216,11 +216,11 @@ export default function Room({ code, user, leave }) {
   const remaining = room.paused ? room.remainingMs : room.deadlineAt === null ? null : room.deadlineAt - now;
   const actor = room.members.find(member => member.id === current?.responderId);
   const noQuestions = room.board.every(topic => topic.questions.every(question => question.used));
-  const missingPlayers = Math.max(0, 3 - room.members.length);
+  const missingPlayers = Math.max(0, 2 - room.members.filter(member => member.id !== room.hostId && member.online).length);
   const hostOnline = room.members.some(member => member.id === room.hostId && member.online);
   const startReason = !online ? 'Восстанавливаем соединение.' : pending ? 'Выполняем действие…' :
-    missingPlayers === 2 ? 'Ожидание ещё двух игроков.' : missingPlayers === 1 ? 'Ожидание ещё одного игрока.' :
-      !hostOnline ? 'Ожидание подключения ведущего.' : '';
+    !hostOnline ? 'Ожидание подключения ведущего.' :
+      missingPlayers === 2 ? 'Ожидание ещё двух игроков.' : missingPlayers === 1 ? 'Ожидание ещё одного игрока.' : '';
   const previewing = room.phase === 'preview';
   const secondsLeft = Math.ceil(Math.max(0, remaining ?? 0) / 1000);
   const answersOpen = room.phase === 'buzz' && online && !room.paused && secondsLeft > 0;

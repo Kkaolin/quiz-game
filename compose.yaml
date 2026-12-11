@@ -6,6 +6,7 @@ services:
     environment:
       DATABASE_URL: postgresql://quiz:${QUIZ_DB_PASSWORD:?Set a URL-safe database password}@database:5432/quiz
       SECURE_COOKIES: "1"
+      QUIZ_BEHIND_PROXY: "1"
     depends_on:
       database:
         condition: service_healthy

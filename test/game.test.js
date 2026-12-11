@@ -26,6 +26,9 @@ test('Сервер сохраняет остаток времени при па�
   room.members.push(newMember(first), newMember(second));
   const run = (actor, action, payload, time) => applyCommand(room, actor.id, action, payload, time, online);
 
+  online.delete(host.id);
+  assert.throws(() => run(host, 'start', {}, 0), /Ведущий должен/u);
+  online.add(host.id);
   run(host, 'start', {}, 0);
   run(host, 'open', { questionId: 'one' }, 100);
   const questionId = room.current.id;
@@ -169,6 +172,7 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
     users.push({ ...result.data, cookie: result.cookie });
   }
   const [host, first, second] = users;
+  assert.equal((await request('/quizzes')).status, 401);
   const upload = (bytes, type) => fetch(base + '/api/media', {
     method: 'POST', headers: { cookie: host.cookie, 'content-type': type }, body: bytes,
   });
@@ -206,6 +210,18 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   });
   assert.equal(created.status, 201);
   const code = created.data.code;
+  assert.equal((await request('/rooms/' + code, { cookie: first.cookie })).status, 403);
+  const anonymousSocket = io(base, { auth: { code }, reconnection: false });
+  try {
+    const [error] = await once(anonymousSocket, 'connect_error');
+    assert.match(error.message, /Войдите в аккаунт/u);
+  } finally { anonymousSocket.disconnect(); }
+  assert.equal((await request('/quizzes/' + authored.data.id, { method: 'DELETE', cookie: first.cookie })).status, 404);
+  const shared = await request('/quizzes', { method: 'POST', body: playable, cookie: host.cookie });
+  assert.equal(shared.status, 201);
+  assert.equal((await request('/quizzes/' + authored.data.id, { method: 'DELETE', cookie: host.cookie })).status, 204);
+  assert.equal((await request(exportPath, { cookie: host.cookie })).status, 404);
+  assert.equal((await request('/quizzes/' + shared.data.id + '/export', { cookie: host.cookie })).status, 200);
   const changePassword = (user, password) => request('/rooms/' + code + '/password', {
     method: 'PATCH', body: { password }, cookie: user.cookie,
   });
@@ -251,6 +267,11 @@ test('HTTP и Socket.IO проводят вопрос с тремя аккаун
   const two = connect(second);
   await waitFor(owner, room => room.members.every(member => member.online));
   assert.equal((await command(one, 'start')).ok, false);
+  two.client.disconnect();
+  await waitFor(owner, room => room.members.some(member => member.id === second.id && !member.online));
+  assert.match((await command(owner, 'start')).error, /два игрока в сети/u);
+  two.client.connect();
+  await waitFor(owner, room => room.members.every(member => member.online));
   assert.equal((await command(owner, 'start')).ok, true);
   assert.equal((await changePassword(host, '1234')).status, 409);
   assert.equal((await command(one, 'renamePlayer', { memberId: second.id, name: 'Проба' })).ok, false);

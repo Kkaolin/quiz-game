@@ -167,6 +167,15 @@ function Dashboard({ user, code, enter, clearCode }) {
     setNotice('Квиз сохранён.');
   }
 
+  function removeQuiz(quiz) {
+    if (!window.confirm(`Удалить квиз «${quiz.title}» из библиотеки? Созданные комнаты сохранятся.`)) return;
+    void run(async () => {
+      await api('/quizzes/' + quiz.id, { method: 'DELETE' });
+      setQuizzes(items => items.filter(item => item.id !== quiz.id));
+      setNotice('Квиз удалён.');
+    });
+  }
+
   return <>
     <div className="page-heading"><h1>{code ? `Комната ${code}` : `Привет, ${user.name}`}</h1>
       <p>{code ? 'Введите пароль комнаты, который вам передали.' : 'Создайте свою игру или присоединитесь к друзьям.'}</p>
@@ -231,6 +240,8 @@ function Dashboard({ user, code, enter, clearCode }) {
           <button className="button ghost" disabled={busy} onClick={() => void run(async () => {
             setMode({ kind: 'edit', quiz: await api('/quizzes/' + quiz.id) });
           })}>Редактировать</button>
+          <button type="button" className="button ghost" disabled={busy || Boolean(mode)}
+            onClick={() => removeQuiz(quiz)}>Удалить квиз</button>
         </div>
       </li>)}</ul>}
     </section>

@@ -143,8 +143,9 @@ export function applyCommand(room, actorId, action, payload, now, onlineIds) {
       target.ejected = true;
       if (target.id === room.hostId) room.hostId = room.ownerId;
     } else {
-      requireThat(players(room).length >= 2, 'Для старта нужны ведущий и минимум два игрока.');
       requireThat(onlineIds.has(room.hostId), 'Ведущий должен быть в комнате.');
+      requireThat(players(room).filter(player => onlineIds.has(player.id)).length >= 2,
+        'Для старта нужны минимум два игрока в сети.');
       room.phase = 'board';
     }
     return;

@@ -13,6 +13,7 @@ import { attachMedia, authorizeQuizMedia } from './media.js';
 import { attachQuizPackages } from './quiz-package.js';
 
 const SESSION_AGE = 7 * 24 * 60 * 60 * 1000;
+const SESSION_CLEANUP_INTERVAL = 60 * 60 * 1000;
 const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
 const cookieName = 'quiz_session';
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -73,6 +74,21 @@ export async function makeApp(options = {}) {
   const admit = rateLimits();
   const commandRate = rateLimits();
   const missingHash = await hash('not-a-real-account-password', 10);
+  const cleanupSessions = () => db.query('DELETE FROM sessions WHERE expires_at <= now()');
+  await cleanupSessions();
+  let cleanup;
+  const cleanupTimer = setInterval(() => {
+    if (cleanup) return;
+    cleanup = cleanupSessions().catch(error => console.error('Session cleanup failed:', error.message))
+      .finally(() => { cleanup = undefined; });
+  }, options.sessionCleanupInterval ?? SESSION_CLEANUP_INTERVAL);
+  cleanupTimer.unref();
+
+  function admitAuth(req, login) {
+    admit('auth:all', 240, 60_000);
+    if (!options.behindProxy) admit(`auth:ip:${req.ip}`, 15, 60_000);
+    admit(`auth:login:${login}`, 15, 60_000);
+  }
 
   async function findSession(tokenHash) {
     if (!tokenHash) return null;
@@ -116,9 +132,9 @@ export async function makeApp(options = {}) {
     }
   });
   app.post('/api/auth/register', async (req, res) => {
-    admit(`auth:${req.ip}`, 15, 60_000);
     const name = boundedText(req.body?.name, 2, 20, 'Имя');
     const login = boundedText(req.body?.login, 3, 32, 'Логин').toLowerCase();
+    admitAuth(req, login);
     requireThat(/^[\p{L}\p{N}_.-]+$/u.test(login), 'Логин может содержать буквы, цифры и знаки . _ -');
     const passwordHash = await hash(password(req.body?.password, 8), 10);
     const user = { id: randomUUID(), name };
@@ -130,8 +146,8 @@ export async function makeApp(options = {}) {
     await createSession(res, user);
   });
   app.post('/api/auth/login', async (req, res) => {
-    admit(`auth:${req.ip}`, 15, 60_000);
     const login = boundedText(req.body?.login, 3, 32, 'Логин').toLowerCase();
+    admitAuth(req, login);
     const plain = password(req.body?.password, 8);
     const result = await db.query('SELECT id, name, password_hash FROM users WHERE login = $1', [login]);
     const user = result.rows[0];
@@ -187,6 +203,13 @@ export async function makeApp(options = {}) {
     requireThat(result.rows[0], 'Квиз изменился или недоступен. Откройте свежую версию.', 409);
     res.json({ ...result.rows[0], ...content });
   });
+  app.delete('/api/quizzes/:id', authorize, async (req, res) => {
+    requireThat(uuid.test(req.params.id), 'Квиз не найден.', 404);
+    const result = await db.query('DELETE FROM quizzes WHERE id = $1 AND user_id = $2 RETURNING id',
+      [req.params.id, req.user.id]);
+    requireThat(result.rows.length === 1, 'Квиз не найден.', 404);
+    res.status(204).end();
+  });
 
   app.post('/api/rooms', authorize, async (req, res) => {
     admit(`create:${req.user.id}`, 12, 60_000);
@@ -198,7 +221,8 @@ export async function makeApp(options = {}) {
     res.status(201).json({ code });
   });
   app.post('/api/rooms/:code/join', authorize, async (req, res) => {
-    admit(`join:${req.ip}`, 30, 60_000);
+    admit(`join:user:${req.user.id}`, 30, 60_000);
+    if (!options.behindProxy) admit(`join:ip:${req.ip}`, 30, 60_000);
     const code = validateCode(req.params.code);
     await rooms.join(code, publicUser(req.user), password(req.body?.password, 4));
     res.json({ code });
@@ -207,6 +231,7 @@ export async function makeApp(options = {}) {
     res.json(await rooms.snapshot(validateCode(req.params.code), req.user.id));
   });
   app.patch('/api/rooms/:code/password', authorize, async (req, res) => {
+    admit(`room-password:${req.user.id}`, 10, 60_000);
     await rooms.changePassword(validateCode(req.params.code), req.user.id, password(req.body?.password, 4));
     res.status(204).end();
   });
@@ -283,6 +308,8 @@ export async function makeApp(options = {}) {
   return {
     http,
     async close() {
+      clearInterval(cleanupTimer);
+      await cleanup;
       await io.close();
       await rooms.close();
       await db.close();
@@ -291,11 +318,16 @@ export async function makeApp(options = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const onRender = process.env.RENDER === 'true';
+  if (onRender && !process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL is required on Render to preserve data across deployments.');
+  }
   const { http, close } = await makeApp({
     databaseUrl: process.env.DATABASE_URL,
     dataDir: process.env.QUIZ_DATA_DIR,
     mediaDirectory: process.env.QUIZ_MEDIA_DIR,
     secureCookies: process.env.SECURE_COOKIES === '1',
+    behindProxy: process.env.QUIZ_BEHIND_PROXY === '1' || onRender,
   });
   const port = Number(process.env.PORT ?? 5173);
   const bind = process.env.HOST ?? '127.0.0.1';

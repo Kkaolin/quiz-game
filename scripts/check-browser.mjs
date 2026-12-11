@@ -134,6 +134,13 @@ try {
   await editor.getByLabel('Название квиза').fill('Проверочный квиз изменён');
   await editor.getByRole('button', { name: 'Сохранить квиз' }).click();
   await host.getByText('Проверочный квиз изменён', { exact: true }).waitFor();
+  host.once('dialog', dialog => dialog.dismiss());
+  await createdQuiz.getByRole('button', { name: 'Удалить квиз' }).click();
+  await host.getByText('Проверочный квиз изменён', { exact: true }).waitFor();
+  host.once('dialog', dialog => dialog.accept());
+  await createdQuiz.getByRole('button', { name: 'Удалить квиз' }).click();
+  await host.getByText('Квиз удалён.').waitFor();
+  assert.equal(await createdQuiz.count(), 0);
   await host.getByRole('button', { name: 'Создать игру', exact: true }).click();
   const create = host.locator('form').filter({ has: host.getByRole('heading', { name: 'Создать лобби' }) });
   await create.getByLabel('Квиз').selectOption({ label: 'Вечер вопросов' });
