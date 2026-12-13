@@ -10,7 +10,10 @@
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test",
     "test:browser": "node scripts/check-browser.mjs",
-    "test:load": "node scripts/check-room-load.mjs"
+    "test:load": "node scripts/check-room-load.mjs",
+    "test:defense": "node scripts/check-defense.mjs",
+    "test:network-paint": "node scripts/check-paint-network.mjs",
+    "pipeline": "node scripts/local-pipeline.mjs"
   },
   "engines": {
     "node": ">=22"

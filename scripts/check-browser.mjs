@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
 import { makeApp } from '../server/index.js';
 
@@ -21,12 +22,18 @@ async function checkWidths(page, screen) {
   await page.setViewportSize(previous);
 }
 
-const app = await makeApp({ dataDir: 'memory://', dist: process.env.QUIZ_TEST_DIST ?? 'dist' });
+const externalOrigin = process.env.QUIZ_E2E_URL;
+const app = externalOrigin ? null : await makeApp({
+  dataDir: 'memory://', dist: process.env.QUIZ_TEST_DIST ?? 'dist',
+});
+const loginPrefix = externalOrigin ? `browser-${randomBytes(4).toString('hex')}` : 'browser';
 let browser;
 try {
-  app.http.listen(0, '127.0.0.1');
-  await once(app.http, 'listening');
-  const origin = 'http://127.0.0.1:' + app.http.address().port;
+  if (app) {
+    app.http.listen(0, '127.0.0.1');
+    await once(app.http, 'listening');
+  }
+  const origin = externalOrigin ? new URL(externalOrigin).origin : 'http://127.0.0.1:' + app.http.address().port;
   browser = await chromium.launch({ executablePath: process.env.QUIZ_BROWSER_EXECUTABLE || undefined });
   const people = [];
   for (const [index, name] of ['Ведущий', 'Игрок Анна', 'Игрок Борис'].entries()) {
@@ -34,6 +41,9 @@ try {
     const page = await context.newPage();
     people.push({ context, page });
     await page.goto(origin);
+    if (process.env.QUIZ_E2E_EXPECT_TITLE) {
+      assert.equal(await page.title(), process.env.QUIZ_E2E_EXPECT_TITLE, 'Заголовок страницы Staging');
+    }
     await page.getByRole('button', { name: 'Войти', exact: true }).waitFor();
     if (index === 2) {
       await checkWidths(page, 'Вход');
@@ -47,7 +57,7 @@ try {
     }
     await page.getByRole('button', { name: 'Создать аккаунт' }).click();
     await page.getByLabel('Имя', { exact: true }).fill(name);
-    await page.getByLabel('Логин', { exact: true }).fill('browser-' + index);
+    await page.getByLabel('Логин', { exact: true }).fill(loginPrefix + '-' + index);
     await page.getByLabel('Пароль', { exact: true }).fill('test-password-123');
     if (index === 2) {
       await checkWidths(page, 'Регистрация');
@@ -62,7 +72,7 @@ try {
   }
   const [{ page: host }, { page: one }, { page: two, context: mobile }] = people;
   await two.getByRole('button', { name: 'Выйти' }).click();
-  await two.getByLabel('Логин', { exact: true }).fill('browser-2');
+  await two.getByLabel('Логин', { exact: true }).fill(loginPrefix + '-2');
   await two.getByLabel('Пароль', { exact: true }).fill('wrong-password');
   await two.getByRole('button', { name: 'Войти', exact: true }).click();
   await two.getByRole('alert').getByText('Неверный логин или пароль.').waitFor();
@@ -291,5 +301,5 @@ try {
   console.log('Вход, редактор, приглашения, оба финала и 8 ширин от 320 до 1920 px — OK');
 } finally {
   await browser?.close();
-  await app.close();
+  await app?.close();
 }

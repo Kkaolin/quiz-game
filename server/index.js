@@ -241,7 +241,7 @@ export async function makeApp(options = {}) {
 
   const dist = resolve(options.dist ?? 'dist');
   app.use(express.static(dist));
-  app.get(/^\/(?:room\/[A-HJ-NP-Z2-9]{6})?$/u, (_req, res) => res.sendFile(resolve(dist, 'index.html')));
+  app.get(/^\/(?:room\/[A-HJ-NP-Z2-9]{6})?$/u, (_req, res) => res.sendFile('index.html', { root: dist }));
   app.use((err, _req, res, _next) => {
     if (err instanceof GameError) return res.status(err.status).json({ error: err.message });
     if (err.status === 413) {
