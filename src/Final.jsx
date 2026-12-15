@@ -1,9 +1,15 @@
 import { useState } from 'react';
 import { QuestionMedia } from './Media.jsx';
+import Icon from './Icon.jsx';
 
 const ordinarySteps = ['Голосование', 'Ставка', 'Письменный ответ'];
 const pointForms = { one: 'балл', few: 'балла', many: 'баллов' };
 const pointPlural = new Intl.PluralRules('ru');
+const confetti = Array.from({ length: 22 }, (_, index) => ({
+  '--x': `${5 + (index * 37) % 91}%`,
+  '--delay': `${(index * 41) % 280}ms`,
+  '--drift': `${(index % 2 ? 1 : -1) * (22 + (index * 13) % 64)}px`,
+}));
 
 function FinalStage({ phase, seconds }) {
   const special = phase.startsWith('finalSpecial');
@@ -51,9 +57,20 @@ export default function Final({ room, user, disabled, command, seconds }) {
 
   if (phase === 'finished') {
     const winners = members.filter(member => final.winners.includes(member.id));
-    return <section className="card">
+    return <section className={winners.length ? 'card victory' : 'card'}>
+      {winners.length > 0 && <>
+        <div className="victory-confetti" aria-hidden="true">
+          {confetti.map((style, index) => <i key={index} style={style} />)}
+        </div>
+        <div className="victory-trophy"><Icon name="trophy" /></div>
+      </>}
       <h2>{winners.length > 1 ? 'Победители' : winners.length ? 'Победитель' : 'Партия без победителя'}</h2>
-      {winners.map(member => <p key={member.id}><strong>{member.name}</strong> · {member.score} баллов</p>)}
+      {winners.length > 0 && <ul className="victory-winners">
+        {winners.map(member => <li key={member.id}>
+          <strong>{member.name}</strong>
+          <span>{member.score} {pointForms[pointPlural.select(Math.abs(member.score))]}</span>
+        </li>)}
+      </ul>}
       <p>Итоговые баллы всех игроков — на табло.</p>
     </section>;
   }

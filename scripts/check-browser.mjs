@@ -253,7 +253,8 @@ try {
   for (const page of [host, one, two]) {
     await page.getByRole('heading', { name: 'Победитель', exact: true }).waitFor();
     await page.getByText('Итоговые баллы всех игроков — на табло.').waitFor();
-    assert.match(await page.getByRole('heading', { name: 'Победитель' }).locator('..').innerText(), /Игрок Анна.*200/u);
+    assert.match(await page.locator('.victory-winners').innerText(), /Игрок Анна.*200/su);
+    await page.locator('.victory-trophy').waitFor();
     const results = page.locator('.final-result');
     await results.locator('.host-answer').getByText('Рейкьявик', { exact: true }).waitFor();
     assert.match(await results.getByRole('listitem').filter({ hasText: 'Игрок Анна' }).innerText(), /\+100 баллов.*Рейкьявик.*Ставка 100.*Итого 200/su);
@@ -295,10 +296,54 @@ try {
   await host.getByRole('button', { name: 'Подтвердить оценку' }).click();
   await two.getByRole('heading', { name: 'Результаты особого финала' }).waitFor();
   await two.locator('.final-result').getByText('+400 баллов').waitFor();
+  await host.getByRole('button', { name: 'Главное меню' }).click();
+  await host.getByRole('button', { name: 'Мои квизы', exact: true }).click();
+  await host.getByRole('button', { name: 'Добавить квиз для защиты' }).click();
+  await host.getByText('Квиз для защиты добавлен.').waitFor();
+  await host.getByRole('button', { name: 'Создать игру', exact: true }).click();
+  await create.getByLabel('Квиз').selectOption({ label: 'Quizorix: игра для защиты' });
+  await create.getByLabel('Пароль комнаты').fill('4321');
+  await create.getByRole('button', { name: 'Создать лобби' }).click();
+  const defenseInvite = await host.getByLabel('Ссылка на комнату').inputValue();
+  for (const player of [one, two]) {
+    await player.goto(defenseInvite);
+    await player.getByLabel('Пароль комнаты').fill('4321');
+    await player.getByRole('button', { name: 'Войти в лобби' }).click();
+    await player.getByRole('heading', { name: 'Участники' }).waitFor();
+  }
+  await host.getByRole('button', { name: 'Начать партию' }).click();
+  await host.getByRole('heading', { name: 'Выберите вопрос' }).waitFor();
+  const tiles = host.locator('.board .tile');
+  for (const round of [1, 2]) {
+    assert.equal(await tiles.count(), 9);
+    for (let index = 0; index < 9; index++) {
+      await tiles.nth(index).click();
+      if (round === 1 && index === 0) {
+        await one.getByRole('button', { name: 'Ответить', exact: true }).click();
+        await host.getByRole('button', { name: 'Верно', exact: true }).click();
+        await host.getByRole('button', { name: 'К игровому полю' }).click();
+      } else {
+        await host.getByRole('button', { name: 'Пропустить вопрос' }).click();
+      }
+    }
+    await host.getByRole('button', { name: round === 1 ? 'Следующий раунд' : 'Завершить раунды' }).click();
+    if (round === 1) {
+      // Skipping every question immediately is faster than a live game and hits the command limit.
+      await new Promise(resolve => setTimeout(resolve, 10_000));
+    }
+  }
+  await two.emulateMedia({ reducedMotion: 'reduce' });
+  await host.getByRole('button', { name: 'Начать финал' }).click();
+  await two.getByRole('heading', { name: 'Победитель', exact: true }).waitFor();
+  assert.match(await two.locator('.victory-winners').innerText(), /Игрок Анна.*100/su);
+  assert.equal(await two.locator('.victory-confetti').isVisible(), false);
+  assert.equal(await two.locator('.victory-trophy').evaluate(trophy => getComputedStyle(trophy).animationName), 'none');
+  await checkWidths(two, 'Победа в квизе для защиты');
   await mobile.setOffline(true);
   await two.reload();
   await two.getByRole('heading', { name: 'Нет подключения к квизу' }).waitFor();
   console.log('Вход, редактор, приглашения, оба финала и 8 ширин от 320 до 1920 px — OK');
+  console.log('Квиз для защиты: 2 раунда, 18 вопросов, итог и минимизация движения — OK');
 } finally {
   await browser?.close();
   await app?.close();

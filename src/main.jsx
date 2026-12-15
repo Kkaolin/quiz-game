@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, demoQuiz, downloadQuiz, importQuiz } from './api.js';
+import defenseQuiz from './defense-quiz.json';
 import Editor from './Editor.jsx';
 import Room from './Room.jsx';
 import Icon from './Icon.jsx';
@@ -53,7 +54,7 @@ function Auth({ signIn, code }) {
         <img src="/quizorix.png" alt="Quizorix · Побеждает умнейший" fetchPriority="high" width="1536" height="1024" />
       </div>
       <p>{code ? `Вас пригласили в комнату ${code}. Войдите или создайте аккаунт, чтобы присоединиться.` :
-        'Соберите друзей, выберите ведущего и сыграйте в квиз со своими вопросами.'}</p>
+        'Играйте с друзьями в готовые квизы или создавайте свои.'}</p>
     </section>
     <form className="card auth" noValidate onSubmit={submit} aria-busy={busy}>
       <h2>{register ? 'Создать аккаунт' : 'Войти в аккаунт'}</h2>
@@ -232,6 +233,17 @@ function Dashboard({ user, code, enter, clearCode }) {
           <button className="button primary" onClick={() => { setError(''); setMode({ kind: 'new' }); }}>Новый квиз</button>
         </div></div>
       {!loading && !quizzes.length && <p>Добавьте демо-квиз или напишите свои вопросы.</p>}
+      <div className="defense-quiz">
+        <div>
+          <h3>Квиз для защиты</h3>
+          <p>Два раунда, 18 вопросов и три темы финала.</p>
+        </div>
+        <button className="button secondary" type="button" disabled={busy || loading}
+          onClick={() => void run(async () => {
+            remember(await api('/quizzes', { method: 'POST', body: defenseQuiz }));
+            setNotice('Квиз для защиты добавлен.');
+          })}>Добавить квиз для защиты</button>
+      </div>
       {quizzes.length > 0 && <ul className="quiz-list">{quizzes.map(quiz => <li key={quiz.id}>
         <strong>{quiz.title}</strong>
         <div className="actions">
