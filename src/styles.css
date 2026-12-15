@@ -244,6 +244,7 @@ select {
 .final-progress { color: var(--muted); }
 .final-progress strong, .result-delta[data-positive="true"] { color: var(--ready); }
 .final-setup > label + label { margin-top: .65rem; }
+.bet-presets { margin: .75rem 0; }
 .final-result { margin-top: 1rem; }
 .final-result-list { margin: 0; padding: 0; list-style: none; }
 .final-result-list li { padding: .7rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }

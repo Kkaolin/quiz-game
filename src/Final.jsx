@@ -5,6 +5,11 @@ import Icon from './Icon.jsx';
 const ordinarySteps = ['Голосование', 'Ставка', 'Письменный ответ'];
 const pointForms = { one: 'балл', few: 'балла', many: 'баллов' };
 const pointPlural = new Intl.PluralRules('ru');
+const winnerReason = {
+  correct: 'Победителя определило число верных ответов.',
+  mistakes: 'При равном числе верных ответов победил игрок с меньшим числом ошибок.',
+  draw: 'У претендентов совпала статистика. Победителя определила жеребьёвка.',
+};
 const confetti = Array.from({ length: 22 }, (_, index) => ({
   '--x': `${5 + (index * 37) % 91}%`,
   '--delay': `${(index * 41) % 280}ms`,
@@ -71,6 +76,7 @@ export default function Final({ room, user, disabled, command, seconds }) {
           <span>{member.score} {pointForms[pointPlural.select(Math.abs(member.score))]}</span>
         </li>)}
       </ul>}
+      {final.decidedBy && <p>{winnerReason[final.decidedBy.reason]} Верных ответов: {final.decidedBy.correct}.</p>}
       <p>Итоговые баллы всех игроков — на табло.</p>
     </section>;
   }
@@ -100,6 +106,12 @@ export default function Final({ room, user, disabled, command, seconds }) {
         send('finalBet', { value: Number(value) });
       }}>
         <p>Подтверди ставку до окончания таймера. Если время выйдет, ставка составит 1 балл.</p>
+        <div className="actions bet-presets">
+          <button type="button" className="button secondary" disabled={disabled}
+            onClick={() => setValue(String(Math.max(1, Math.floor(balance / 2))))}>Половина</button>
+          <button type="button" className="button secondary" disabled={disabled}
+            onClick={() => setValue(String(balance))}>Олл-ин</button>
+        </div>
         <div className="row">
           <label className="compact">Ставка от 1 до {balance}
             <input type="number" min={1} max={balance} required value={value}
@@ -127,11 +139,11 @@ export default function Final({ room, user, disabled, command, seconds }) {
           <label>Правильный ответ (необязательно)<input maxLength={500}
             value={reference} onChange={event => setReference(event.target.value)} /></label>
         </>}
-        <p>{special ? 'Можно задать новый вопрос или завершить партию без победителя.' : 'Ставки приняты.'}</p>
+        <p>{special ? 'Можно задать вопрос или определить победителя по статистике партии.' : 'Ставки приняты.'}</p>
         <div className="actions">
           <button className="button primary" disabled={disabled}>Показать вопрос</button>
           {special && <button className="button secondary" type="button" disabled={disabled}
-            onClick={() => send('finalNoWinner')}>Завершить без победителя</button>}
+            onClick={() => send('finalDecideWinner')}>Определить победителя по статистике</button>}
         </div>
       </form> : <p>Ждём вопрос ведущего.</p>}
     </section>;

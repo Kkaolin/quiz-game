@@ -116,9 +116,11 @@ try {
   await submitSpecial();
   await owner.getByRole('button', { name: 'Подтвердить оценку' }).click();
   await owner.getByRole('heading', { name: 'Правила особого финала' }).waitFor();
-  await owner.getByRole('button', { name: 'Завершить без победителя' }).click();
-  await anna.getByRole('heading', { name: 'Партия без победителя' }).waitFor();
-  console.log('ТК-11 — +400 двум игрокам, переход к обычному финалу и завершение без победителя: OK');
+  await owner.getByRole('button', { name: 'Определить победителя по статистике' }).click();
+  await anna.getByRole('heading', { name: 'Победитель', exact: true }).waitFor();
+  assert.equal(await anna.locator('.victory-winners li').count(), 1);
+  await anna.getByText(/Победителя определила жеребьёвка/).waitFor();
+  console.log('ТК-11 — +400 двум игрокам, переход к обычному финалу и выбор одного победителя: OK');
 
   await owner.goto(origin);
   await openQuizzes(owner);

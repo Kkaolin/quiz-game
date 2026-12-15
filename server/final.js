@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { requireThat } from './game.js';
 
 const VOTE_MS = 30_000;
@@ -15,7 +15,28 @@ function enter(room, phase, now, duration = null) {
 }
 
 function finish(room, winners, now) {
-  room.final.winners = winners;
+  const standings = new Map(winners.map(id => [id, { id, correct: 0, mistakes: 0 }]));
+  for (const { actorId, reason, delta } of room.scoreLog ?? []) {
+    const player = standings.get(actorId);
+    if (!player) continue;
+    if (reason === 'correct' || reason === 'special-correct' || (reason === 'final-bet' && delta > 0)) {
+      player.correct++;
+    } else if (reason === 'challenge-accepted') {
+      player.correct = Math.max(0, player.correct - 1);
+      player.mistakes++;
+    } else if (reason === 'incorrect' || reason === 'timeout' || (reason === 'final-bet' && delta < 0)) {
+      player.mistakes++;
+    }
+  }
+  const ranked = [...standings.values()].sort((a, b) => b.correct - a.correct || a.mistakes - b.mistakes);
+  const best = ranked[0];
+  const tied = ranked.filter(player => player.correct === best.correct && player.mistakes === best.mistakes);
+  const winner = tied.length === 1 ? best : tied[randomInt(tied.length)];
+  room.final.winners = [winner.id];
+  if (ranked.length > 1) {
+    const reason = tied.length > 1 ? 'draw' : best.correct > ranked[1].correct ? 'correct' : 'mistakes';
+    room.final.decidedBy = { reason, correct: winner.correct, mistakes: winner.mistakes };
+  }
   enter(room, 'finished', now);
 }
 
@@ -175,10 +196,11 @@ export function commandFinal(room, actorId, action, payload, now) {
       }
       return;
     }
+    case 'finalDecideWinner':
     case 'finalNoWinner':
       phase(['finalSpecialSetup']);
       requireHost();
-      finish(room, [], now);
+      finish(room, final.eligible, now);
       return;
     default:
       requireThat(false, 'Неизвестная команда финала.');
@@ -206,5 +228,6 @@ export function projectFinal(room, actorId) {
     ...(host && ['finalJudge', 'finalSpecialJudge'].includes(room.phase) && { answers: final.answers }),
     ...(final.result && { result: final.result }),
     winners: final.winners,
+    decidedBy: final.decidedBy,
   };
 }

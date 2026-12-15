@@ -389,7 +389,8 @@ test('Обычный финал разрешает ничью в голосов�
   assert.equal(expire(room, 60_100), true);
   assert.equal(projectRoom(room, second.id, online, 60_100).final.answers, undefined);
   run(host, 'finalJudge', { correctIds: [first.id] }, 60_100);
-  assert.deepEqual(room.final.winners, [first.id, second.id]);
+  assert.deepEqual(room.final.winners, [first.id]);
+  assert.deepEqual(room.final.decidedBy, { reason: 'correct', correct: 1, mistakes: 0 });
   assert.equal(room.members[1].score, 101);
   assert.equal(room.members[2].score, 101);
   const reveal = projectRoom(room, second.id, online, 60_100).final.result;
@@ -398,4 +399,30 @@ test('Обычный финал разрешает ничью в голосов�
     { actorId: first.id, bet: 1, delta: 1, score: 101, accepted: true, text: 'Один' },
     { actorId: second.id, bet: 1, delta: -1, score: 101, accepted: false, text: null },
   ]);
+});
+
+test('Особый финал выбирает одного победителя по статистике или жеребьёвке', () => {
+  const host = { id: 'host', name: 'Ведущий' };
+  const first = { id: 'one', name: 'Первый' };
+  const second = { id: 'two', name: 'Второй' };
+  const online = new Set([host.id, first.id, second.id]);
+  for (const [history, reason, expected] of [
+    [[{ actorId: first.id, reason: 'correct' }, { actorId: first.id, reason: 'challenge-accepted' },
+      { actorId: second.id, reason: 'correct' }], 'correct', second.id],
+    [[{ actorId: first.id, reason: 'incorrect' }], 'mistakes', second.id],
+    [[], 'draw', null],
+  ]) {
+    const room = newRoom({ code: 'ABC234', owner: host, passwordHash: 'unused', quiz });
+    room.members.push(newMember(first), newMember(second));
+    room.scoreLog.push(...history);
+    room.phase = 'roundsComplete';
+    applyCommand(room, host.id, 'startFinal', {}, 100, online);
+    applyCommand(room, host.id, 'finalDecideWinner', { stageId: room.final.stageId }, 101, online);
+    assert.equal(room.phase, 'finished');
+    assert.equal(room.final.winners.length, 1);
+    if (expected) assert.equal(room.final.winners[0], expected);
+    else assert.ok([first.id, second.id].includes(room.final.winners[0]));
+    assert.equal(room.final.decidedBy.reason, reason);
+    assert.deepEqual(projectRoom(room, first.id, online, 102).final.winners, room.final.winners);
+  }
 });

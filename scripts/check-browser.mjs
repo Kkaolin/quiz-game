@@ -229,8 +229,11 @@ try {
   await host.getByRole('button', { name: 'География' }).click();
   await one.locator('[aria-current="step"]').getByText('Ставка').waitFor();
   await checkWidths(one, 'Ставка');
-  await one.getByLabel('Ставка от 1 до 100').fill('100');
+  await one.getByRole('button', { name: 'Олл-ин', exact: true }).click();
+  assert.equal(await one.getByLabel('Ставка от 1 до 100').inputValue(), '100');
   await one.getByRole('button', { name: 'Подтвердить ставку' }).click();
+  await two.getByRole('button', { name: 'Половина', exact: true }).click();
+  assert.equal(await two.getByLabel('Ставка от 1 до 100').inputValue(), '50');
   await two.getByLabel('Ставка от 1 до 100').fill('1');
   await two.getByRole('button', { name: 'Подтвердить ставку' }).click();
   await host.getByRole('button', { name: 'Показать вопрос' }).click();
