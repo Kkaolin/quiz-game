@@ -29,7 +29,17 @@ try {
   ]);
   const startButton = page => page.getByRole('button', { name: 'Начать партию' });
   const openQuizzes = page => page.getByRole('button', { name: 'Мои квизы', exact: true }).click();
-  await openQuizzes(owner);
+  const menuButton = owner.getByRole('button', { name: 'Мои квизы', exact: true });
+  const menuBox = await menuButton.boundingBox();
+  await owner.mouse.move(menuBox.x + menuBox.width / 2, menuBox.y + menuBox.height / 2);
+  for (const [reducedMotion, scale] of [['no-preference', '0.97'], ['reduce', 'none']]) {
+    await owner.emulateMedia({ reducedMotion });
+    await owner.mouse.down();
+    await owner.waitForFunction(({ scale }) =>
+      getComputedStyle(document.activeElement).scale === scale, { scale });
+    await owner.mouse.up();
+  }
+  await owner.emulateMedia({ reducedMotion: 'no-preference' });
   await owner.getByRole('button', { name: 'Добавить демо-квиз' }).click();
   await owner.getByText('Вечер вопросов', { exact: true }).waitFor();
 
@@ -120,6 +130,19 @@ try {
   await anna.getByRole('heading', { name: 'Победитель', exact: true }).waitFor();
   assert.equal(await anna.locator('.victory-winners li').count(), 1);
   await anna.getByText(/Победителя определила жеребьёвка/).waitFor();
+  await anna.setViewportSize({ width: 320, height: 800 });
+  const tieBreak = anna.getByText('Статистика претендентов', { exact: true });
+  const table = anna.getByRole('table', { name: 'Статистика претендентов' });
+  assert.equal(await table.count(), 0);
+  await tieBreak.focus();
+  await anna.keyboard.press('Enter');
+  await table.waitFor();
+  for (const name of ['Анна', 'Борис']) {
+    const contender = table.getByRole('row').filter({ hasText: name });
+    assert.deepEqual(await contender.getByRole('cell').allTextContents(), ['0', '0']);
+  }
+  assert.equal(await table.getByText('Победитель', { exact: true }).count(), 1);
+  assert.equal(await anna.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log('ТК-11 — +400 двум игрокам, переход к обычному финалу и выбор одного победителя: OK');
 
   await owner.goto(origin);

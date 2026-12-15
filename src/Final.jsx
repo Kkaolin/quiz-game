@@ -51,6 +51,30 @@ export function FinalResult({ result, members }) {
   </section>;
 }
 
+function TieBreak({ decision, members, winnerId }) {
+  const { reason, correct, contenders } = decision;
+  return <div className="tie-break">
+    <p>{winnerReason[reason]}{!contenders && ` Верных ответов: ${correct}.`}</p>
+    {contenders && <details>
+      <summary>Статистика претендентов</summary>
+      <table aria-label="Статистика претендентов">
+        <thead>
+          <tr><th scope="col">Игрок</th><th scope="col">Верно</th><th scope="col">Ошибки</th></tr>
+        </thead>
+        <tbody>
+          {contenders.map(({ id, correct, mistakes }) => <tr key={id}>
+            <th scope="row">
+              {members.find(member => member.id === id)?.name}
+              {id === winnerId && <small>Победитель</small>}
+            </th>
+            <td>{correct}</td><td>{mistakes}</td>
+          </tr>)}
+        </tbody>
+      </table>
+    </details>}
+  </div>;
+}
+
 export default function Final({ room, user, disabled, command, seconds }) {
   const [value, setValue] = useState('');
   const [reference, setReference] = useState('');
@@ -76,7 +100,7 @@ export default function Final({ room, user, disabled, command, seconds }) {
           <span>{member.score} {pointForms[pointPlural.select(Math.abs(member.score))]}</span>
         </li>)}
       </ul>}
-      {final.decidedBy && <p>{winnerReason[final.decidedBy.reason]} Верных ответов: {final.decidedBy.correct}.</p>}
+      {final.decidedBy && <TieBreak decision={final.decidedBy} members={members} winnerId={final.winners[0]} />}
       <p>Итоговые баллы всех игроков — на табло.</p>
     </section>;
   }

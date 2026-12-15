@@ -106,9 +106,16 @@ select {
 .button {
   border: 1px solid transparent; border-radius: 9px; padding: .58rem .85rem;
   min-height: 44px; max-width: 100%; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere;
-  transition: background-color 140ms ease, border-color 140ms ease;
 }
-.button:active:not(:disabled), .menu-section:active { filter: brightness(.9); }
+.button, .menu-section, .tile {
+  transition: background-color 140ms ease, border-color 140ms ease, scale 140ms ease-out;
+}
+:is(.button, .menu-section, .tile):active:not(:disabled) {
+  filter: brightness(.9);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.button, .menu-section, .tile):active:not(:disabled) { scale: .97; transition-duration: 75ms; }
+}
 .button[aria-busy="true"], form[aria-busy="true"] .primary { cursor: progress; }
 .button.primary { color: #fff7fa; background: var(--primary); }
 .button.primary:hover:not(:disabled) { background: #d01360; }
@@ -142,7 +149,6 @@ select {
   display: flex; align-items: center; gap: .6rem; min-width: 0; min-height: 48px; padding: .55rem .75rem;
   text-align: left; color: inherit; background: var(--surface); border: 1px solid var(--border);
   border-radius: 12px; font-weight: 600; overflow-wrap: anywhere;
-  transition: background-color 140ms ease, border-color 140ms ease;
 }
 .menu-section .icon {
   width: 1.8rem; height: 1.8rem; padding: .3rem;
@@ -287,6 +293,19 @@ select {
   border-radius: 10px; text-align: left; overflow-wrap: anywhere;
 }
 .victory-winners span { color: #ffd59b; font-variant-numeric: tabular-nums; }
+.tie-break { width: min(100%, 29rem); margin: .85rem auto; }
+.tie-break details {
+  border: 1px solid #74425c; border-radius: 10px; background: #20141d;
+  padding: 0 .65rem; text-align: left;
+}
+.tie-break summary { min-height: 44px; padding-block: .65rem; color: var(--accent); cursor: pointer; }
+.tie-break table { width: 100%; margin-bottom: .45rem; border-collapse: collapse; table-layout: fixed; }
+.tie-break th, .tie-break td {
+  padding: .5rem .18rem; border-top: 1px solid var(--border); text-align: center;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.tie-break th:first-child { width: 47%; text-align: left; }
+.tie-break small { display: block; color: #ffd59b; }
 @keyframes trophy-enter {
   from { opacity: .5; transform: translateY(9px) scale(.8); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -344,7 +363,7 @@ select {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .button, .menu-section { transition: none; }
+  .button, .menu-section, .tile { transition: none; }
   .victory-trophy { animation: none; }
   .victory-confetti { display: none; }
 }

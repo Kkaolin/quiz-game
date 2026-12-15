@@ -390,7 +390,13 @@ test('Обычный финал разрешает ничью в голосов�
   assert.equal(projectRoom(room, second.id, online, 60_100).final.answers, undefined);
   run(host, 'finalJudge', { correctIds: [first.id] }, 60_100);
   assert.deepEqual(room.final.winners, [first.id]);
-  assert.deepEqual(room.final.decidedBy, { reason: 'correct', correct: 1, mistakes: 0 });
+  assert.deepEqual(projectRoom(room, second.id, online, 60_100).final.decidedBy, {
+    reason: 'correct', correct: 1, mistakes: 0,
+    contenders: [
+      { id: first.id, correct: 1, mistakes: 0 },
+      { id: second.id, correct: 0, mistakes: 1 },
+    ],
+  });
   assert.equal(room.members[1].score, 101);
   assert.equal(room.members[2].score, 101);
   const reveal = projectRoom(room, second.id, online, 60_100).final.result;

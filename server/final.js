@@ -35,7 +35,7 @@ function finish(room, winners, now) {
   room.final.winners = [winner.id];
   if (ranked.length > 1) {
     const reason = tied.length > 1 ? 'draw' : best.correct > ranked[1].correct ? 'correct' : 'mistakes';
-    room.final.decidedBy = { reason, correct: winner.correct, mistakes: winner.mistakes };
+    room.final.decidedBy = { reason, correct: winner.correct, mistakes: winner.mistakes, contenders: ranked };
   }
   enter(room, 'finished', now);
 }
